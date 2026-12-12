@@ -20,10 +20,10 @@ function reset() {
       </div>
       <div class="footer-right">
         <p class="footer-note">
-          Made for our campus community. Frontend demo only.
-          <template v-if="!storageWorking"> Saving is unavailable in this browser.</template>
+          {{ store.apiEnabled ? 'Made for our campus community.' : 'Made for our campus community. Frontend demo only.' }}
+          <template v-if="!store.apiEnabled && !storageWorking"> Saving is unavailable in this browser.</template>
         </p>
-        <button type="button" class="footer-reset" @click="reset"><AppIcon name="refresh" :size="13" />Reset demo data</button>
+        <button v-if="!store.apiEnabled" type="button" class="footer-reset" @click="reset"><AppIcon name="refresh" :size="13" />Reset demo data</button>
       </div>
     </div>
   </footer>

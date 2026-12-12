@@ -55,7 +55,21 @@ function save() {
 </script>
 
 <template>
-  <div v-if="currentAccount">
+  <div v-if="store.apiEnabled && currentAccount">
+    <header class="page-head">
+      <h1>Your account</h1>
+    </header>
+    <aside class="panel profile-card">
+      <span class="avatar" aria-hidden="true">{{ initialsOf(currentAccount.name) }}</span>
+      <h2>{{ currentAccount.name }}</h2>
+      <p v-if="currentAccount.name !== currentAccount.email">{{ currentAccount.email }}</p>
+      <p v-if="currentAccount.studentNumber">Student number {{ currentAccount.studentNumber }}</p>
+      <button type="button" class="btn btn-secondary" @click="store.logout()">
+        <AppIcon name="logout" :size="15" /> Sign out
+      </button>
+    </aside>
+  </div>
+  <div v-else-if="currentAccount">
     <header class="page-head">
       <span class="eyebrow">{{ isStore ? 'My store' : 'Your account' }}</span>
       <h1>{{ isStore ? 'Your campus store' : 'Profile & settings' }}</h1>

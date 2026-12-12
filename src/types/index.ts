@@ -31,6 +31,7 @@ export interface Product {
   image: string
   stock: number
   rating: string
+  description?: string
 }
 
 export interface CartItem {

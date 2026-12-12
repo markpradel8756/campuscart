@@ -1,12 +1,25 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
+import CatalogFeedback from '../components/CatalogFeedback.vue'
 import ProductGrid from '../components/ProductGrid.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 import { CATEGORIES, CONDITIONS, HERO_AVATARS, HERO_IMAGE } from '../data/demoData'
+import { catalogStatus, loadCatalog } from '../composables/apiState'
 
 const store = useMarketplace()
 const { filters, filteredProducts, savedIds, hasActiveFilters } = store
+onMounted(() => {
+  if (store.apiEnabled && catalogStatus.value === 'idle') void loadCatalog()
+})
+const categories = computed(() => store.apiEnabled
+  ? [CATEGORIES[0]!, ...[...new Set(store.products.value.map((product) => product.category))]
+      .filter((name) => name !== 'All items')
+      .map((name) => ({ name, icon: 'box' }))]
+  : CATEGORIES)
+const conditions = computed(() => store.apiEnabled
+  ? [...new Set(store.products.value.map((product) => product.condition).filter(Boolean))]
+  : CONDITIONS)
 
 const listingTitle = computed(() => {
   if (filters.savedOnly) return 'Your saved finds'
@@ -95,6 +108,7 @@ const benefits = [
             <h2 id="browse-title" class="section-title">What are you looking for?</h2>
           </div>
           <button
+            v-if="!store.apiEnabled"
             type="button"
             class="saved-toggle"
             :class="{ active: filters.savedOnly }"
@@ -140,7 +154,7 @@ const benefits = [
             <span>Condition</span>
             <select v-model="filters.condition" class="select">
               <option value="">Any condition</option>
-              <option v-for="c in CONDITIONS" :key="c" :value="c">{{ c }}</option>
+              <option v-for="c in conditions" :key="c" :value="c">{{ c }}</option>
             </select>
           </label>
           <label class="field">
@@ -157,7 +171,7 @@ const benefits = [
 
         <div class="categories" role="group" aria-label="Categories">
           <button
-            v-for="cat in CATEGORIES"
+            v-for="cat in categories"
             :key="cat.name"
             type="button"
             class="category-chip"
@@ -188,10 +202,16 @@ const benefits = [
           </label>
         </div>
 
+        <CatalogFeedback v-if="store.apiEnabled && catalogStatus !== 'ready'" />
+        <div v-else-if="store.apiEnabled && !store.products.value.length" class="empty-state">
+          <h3>No products listed yet</h3>
+          <p>Check back for new listings.</p>
+        </div>
         <ProductGrid
-          v-if="filteredProducts.length"
+          v-else-if="filteredProducts.length"
           :products="filteredProducts"
           :saved-ids="savedIds"
+          :read-only="store.apiEnabled"
           @open="store.openProduct"
           @toggle-save="store.toggleSaved"
         />
@@ -204,7 +224,7 @@ const benefits = [
       </section>
 
       <!-- Selling banner -->
-      <section class="sell-banner" aria-labelledby="sell-title">
+      <section v-if="!store.apiEnabled" class="sell-banner" aria-labelledby="sell-title">
         <span class="sell-banner-deco" aria-hidden="true" />
         <div>
           <span class="eyebrow">Less clutter. More possibilities.</span>

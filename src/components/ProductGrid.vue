@@ -2,7 +2,7 @@
 import type { Product } from '../types'
 import ProductCard from './ProductCard.vue'
 
-defineProps<{ products: Product[]; savedIds: number[] }>()
+defineProps<{ products: Product[]; savedIds: number[]; readOnly?: boolean }>()
 const emit = defineEmits<{ open: [product: Product]; toggleSave: [id: number] }>()
 </script>
 
@@ -13,6 +13,7 @@ const emit = defineEmits<{ open: [product: Product]; toggleSave: [id: number] }>
       :key="product.id"
       :product="product"
       :saved="savedIds.includes(product.id)"
+      :read-only="readOnly"
       @open="emit('open', $event)"
       @toggle-save="emit('toggleSave', $event)"
     />

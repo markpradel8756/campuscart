@@ -10,7 +10,7 @@ import { initialsOf } from '../data/demoData'
 const store = useMarketplace()
 const { role, currentPage, selectedProduct, cartCount, unreadCount, mobileMenuOpen, isGuest, isAdmin, currentAccount } = store
 
-const navItems = computed(() => HEADER_NAV[role.value])
+const navItems = computed(() => store.apiEnabled ? HEADER_NAV.Buyer.filter((item) => item.page === 'marketplace') : HEADER_NAV[role.value])
 const homePage = computed(() => (role.value === 'Buyer' ? 'marketplace' : 'dashboard'))
 const isActive = (page: string) => !selectedProduct.value && currentPage.value === page
 const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
@@ -64,7 +64,7 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
           <AppIcon name="chevron-down" :size="14" />
         </button>
         <span class="v-divider" aria-hidden="true" />
-        <template v-if="!isAdmin">
+        <template v-if="!store.apiEnabled && !isAdmin">
           <button
             v-if="!isGuest"
             type="button"

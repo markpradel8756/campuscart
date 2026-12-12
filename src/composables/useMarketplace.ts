@@ -20,18 +20,18 @@ import type {
 import { ADMIN_DEMO, SAMPLE_PRODUCT_IMAGE, createUserData } from '../data/demoData'
 import { clearState, createSeedState, loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
+import { apiEnabled } from '../services/api'
+import { apiProducts, apiProfile, setApiSession } from './apiState'
 
 /*
- * One shared store for the whole demo, created once at module scope so every
- * useMarketplace() call returns the same instance. Mock data is persisted to
- * localStorage (see persistence.ts). Authentication, payments and admin access
- * are simulated: nothing leaves the browser.
+ * The demo's data lives in localStorage. Live products and credentials are
+ * held separately so API usage cannot overwrite the demo state.
  */
 
 const loaded = loadState()
 const db = reactive(loaded.state)
 
-const products = toRef(db, 'products')
+const products = apiEnabled ? apiProducts : toRef(db, 'products')
 const orders = toRef(db, 'orders')
 const reports = toRef(db, 'reports')
 const vendors = toRef(db, 'vendors')
@@ -45,7 +45,7 @@ export function bindRouter(router: Router) {
 const route = computed(() => routerRef.value?.currentRoute.value ?? null)
 const currentPage = computed<RoutePage>(() => route.value?.meta.page ?? 'marketplace')
 const selectedProduct = computed<Product | null>(() =>
-  currentPage.value === 'product' ? db.products.find((p) => p.id === Number(route.value?.params.id)) ?? null : null,
+  currentPage.value === 'product' ? products.value.find((p) => p.id === Number(route.value?.params.id)) ?? null : null,
 )
 const mobileMenuOpen = ref(false)
 const pendingIntent = ref<PendingIntent | null>(null)
@@ -77,13 +77,21 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined
 const nextId = (values: number[]) => values.reduce((m, v) => Math.max(m, v), 0) + 1
 
 // ── Session & roles ──────────────────────────────────────────
-const isAdmin = computed(() => db.session?.kind === 'admin')
+const isAdmin = computed(() => !apiEnabled && db.session?.kind === 'admin')
 const currentAccount = computed<Account | null>(() => {
+  if (apiEnabled) {
+    const profile = apiProfile.value
+    return profile && {
+      ...profile,
+      password: '', department: '', campus: '', notificationsOn: false,
+      sellerStatus: 'none', storeName: '', storeType: '', storePayments: '',
+    }
+  }
   const s = db.session
   return s?.kind === 'user' ? db.accounts.find((a) => a.id === s.accountId) ?? null : null
 })
 const isSignedIn = computed(() => currentAccount.value !== null)
-const isGuest = computed(() => db.session === null)
+const isGuest = computed(() => !isSignedIn.value && !isAdmin.value)
 const isApprovedSeller = computed(() => currentAccount.value?.sellerStatus === 'approved')
 /** Admin session → Admin view; an approved seller inside /seller → Seller view; everyone else shops. */
 const role = computed<DemoRole>(() => (isAdmin.value ? 'Admin' : isApprovedSeller.value && route.value?.meta.area === 'seller' ? 'Seller' : 'Buyer'))
@@ -91,6 +99,7 @@ const storeName = computed(() => currentAccount.value?.storeName ?? '')
 
 const EMPTY_USER: UserData = { cart: [], saved: [], messages: [], notifications: [] }
 const userData = computed<UserData>(() => {
+  if (apiEnabled) return EMPTY_USER
   const acc = currentAccount.value
   if (!acc) return EMPTY_USER
   if (!db.userData[acc.id]) db.userData[acc.id] = createUserData()
@@ -113,7 +122,7 @@ const hasActiveFilters = computed(() => filters.condition !== '' || filters.maxP
 const filteredProducts = computed(() => {
   const query = filters.search.trim().toLowerCase()
   const max = filters.maxPrice === '' ? null : Number(filters.maxPrice)
-  const result = db.products.filter((p) => {
+  const result = products.value.filter((p) => {
     if (query && !p.name.toLowerCase().includes(query) && !p.store.toLowerCase().includes(query)) return false
     if (filters.category !== 'All items' && p.category !== filters.category) return false
     if (filters.condition && p.condition !== filters.condition) return false
@@ -331,6 +340,12 @@ function adminLogin(email: string, password: string, redirect?: unknown): string
 }
 
 function logout() {
+  if (apiEnabled) {
+    setApiSession('', null)
+    push('/')
+    showToast('You’re signed out.')
+    return
+  }
   const wasAdmin = isAdmin.value
   db.session = null
   filters.savedOnly = false
@@ -547,7 +562,7 @@ function resetDemo() {
 export function useMarketplace() {
   return {
     // state
-    products, cart, orders, reports, vendors, accounts, notifications, messages, savedIds,
+    apiEnabled, products, cart, orders, reports, vendors, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
     // session
     currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication,

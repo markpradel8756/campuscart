@@ -9,7 +9,7 @@ const { isAdmin, isApprovedSeller, currentAccount } = store
 </script>
 
 <template>
-  <div class="subbar-right">
+  <div v-if="!store.apiEnabled" class="subbar-right">
     <template v-if="isAdmin">
       <span class="badge badge-yellow"><AppIcon name="shield" :size="11" />Demo admin access</span>
       <span class="v-divider" aria-hidden="true" />

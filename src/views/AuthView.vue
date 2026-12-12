@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
 import { ADMIN_DEMO, CAMPUSES, DEMO_BUYER_PASSWORD, DEPARTMENTS } from '../data/demoData'
+import { api, ApiError } from '../services/api'
+import { setApiSession } from '../composables/apiState'
+import { safeRedirect } from '../router/paths'
 
 /** Sign-in, registration and demo admin access, each at its own URL (/login, /register, /admin/login). */
 const props = defineProps<{ mode: 'login' | 'register' | 'admin' }>()
@@ -40,6 +43,29 @@ const reg = reactive(blank())
 const admin = reactive({ email: ADMIN_DEMO.email, password: ADMIN_DEMO.password })
 const errors = ref<Record<string, string>>({})
 const formError = ref('')
+const submitting = ref(false)
+const slow = ref(false)
+const liveNames = reactive({ firstName: '', lastName: '' })
+let activeRequest: AbortController | undefined
+onBeforeUnmount(() => activeRequest?.abort())
+
+async function submitToApi(action: (options: { signal: AbortSignal; onSlow: () => void }) => Promise<void>) {
+  const controller = new AbortController()
+  activeRequest = controller
+  submitting.value = true
+  slow.value = false
+  try {
+    await action({ signal: controller.signal, onSlow: () => { slow.value = true } })
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      formError.value = error instanceof ApiError ? error.message : 'Something went wrong. Please try again.'
+    }
+  } finally {
+    activeRequest = undefined
+    submitting.value = false
+    slow.value = false
+  }
+}
 
 watch(
   () => props.mode,
@@ -69,25 +95,59 @@ function useDemoAccount() {
   login.password = DEMO_BUYER_PASSWORD
 }
 
-function submitLogin() {
+async function submitLogin() {
+  if (submitting.value) return
   const e: Record<string, string> = {}
   if (!EMAIL_PATTERN.test(login.email.trim())) e.email = 'Enter a valid email address.'
-  if (login.password.length < 6) e.password = 'Password must be at least 6 characters.'
+  if (!login.password) e.password = 'Enter your password.'
+  else if (!store.apiEnabled && login.password.length < 6) e.password = 'Password must be at least 6 characters.'
   errors.value = e
   formError.value = ''
   if (Object.keys(e).length) return
+  if (store.apiEnabled) {
+    await submitToApi(async (options) => {
+      const token = await api.login(login.email.trim().toLowerCase(), login.password, options)
+      const profile = await api.profile(token, options)
+      if (options.signal.aborted) return
+      setApiSession(token, profile)
+      login.password = ''
+      router.replace(safeRedirect(redirect.value))
+    })
+    return
+  }
   formError.value = store.login(login.email, login.password, redirect.value) ?? ''
 }
 
-function submitRegister() {
+async function submitRegister() {
+  if (submitting.value) return
   const e: Record<string, string> = {}
-  if (!reg.name.trim()) e.name = 'Full name is required.'
+  if (store.apiEnabled) {
+    if (!liveNames.firstName.trim()) e.firstName = 'First name is required.'
+    if (!liveNames.lastName.trim()) e.lastName = 'Last name is required.'
+  } else if (!reg.name.trim()) e.name = 'Full name is required.'
   if (!reg.studentNumber.trim()) e.studentNumber = 'Student number is required.'
   if (!EMAIL_PATTERN.test(reg.email.trim())) e.email = 'Enter a valid email address.'
-  if (reg.password.length < 6) e.password = 'Password must be at least 6 characters.'
+  if (!reg.password) e.password = 'Enter a password.'
+  else if (!store.apiEnabled && reg.password.length < 6) e.password = 'Password must be at least 6 characters.'
   errors.value = e
   formError.value = ''
   if (Object.keys(e).length) return
+  if (store.apiEnabled) {
+    await submitToApi(async (options) => {
+      await api.register({
+        firstName: liveNames.firstName.trim(),
+        lastName: liveNames.lastName.trim(),
+        studentNumber: reg.studentNumber.trim(),
+        email: reg.email.trim().toLowerCase(),
+        password: reg.password,
+      }, options)
+      if (options.signal.aborted) return
+      reg.password = ''
+      store.showToast('Account created. Sign in to continue.')
+      switchTo('login')
+    })
+    return
+  }
   formError.value = store.register({ ...reg }, redirect.value) ?? ''
   if (!formError.value) Object.assign(reg, blank())
 }
@@ -107,27 +167,28 @@ function forgot() {
     <div>
       <span class="eyebrow">Welcome to the community</span>
       <h1 id="auth-title">Welcome back.</h1>
-      <p class="modal-desc">{{ intentHint || 'Sign in with a demo account. This is a simulated login.' }}</p>
+      <p class="modal-desc">{{ intentHint || (store.apiEnabled ? 'Sign in to your CampusCart account.' : 'Sign in with a demo account. This is a simulated login.') }}</p>
     </div>
-    <form class="form-stack" novalidate @submit.prevent="submitLogin">
+    <form class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitLogin">
       <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
       <label class="field">
         <span>Email (school or personal)</span>
-        <input v-model="login.email" class="input" type="email" placeholder="you@university.edu.ph" required autocomplete="email" :aria-invalid="!!errors.email" />
+        <input v-model="login.email" class="input" type="email" placeholder="you@university.edu.ph" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
         <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
       </label>
       <label class="field">
         <span>Password</span>
-        <input v-model="login.password" class="input" type="password" minlength="6" required autocomplete="current-password" :aria-invalid="!!errors.password" />
+        <input v-model="login.password" class="input" type="password" :minlength="store.apiEnabled ? undefined : 6" required autocomplete="current-password" :aria-invalid="!!errors.password" :disabled="submitting" />
         <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
       </label>
-      <button type="button" class="link-btn" style="align-self: flex-end" @click="forgot">Forgot password?</button>
-      <button type="submit" class="btn btn-primary btn-block">Sign in to demo</button>
-      <div class="demo-hint">
+      <button v-if="!store.apiEnabled" type="button" class="link-btn" style="align-self: flex-end" @click="forgot">Forgot password?</button>
+      <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Signing in…' : store.apiEnabled ? 'Sign in' : 'Sign in to demo' }}</button>
+      <p v-if="slow" class="notice" role="status">CampusCart may still be starting up. Keep this page open while we wait.</p>
+      <div v-if="!store.apiEnabled" class="demo-hint">
         <span>Demo buyer &amp; seller: <code>jamie.delacruz@university.edu.ph</code> / <code>{{ DEMO_BUYER_PASSWORD }}</code></span>
         <button type="button" class="link-btn" @click="useDemoAccount">Use it</button>
       </div>
-      <p class="notice"><AppIcon name="info" :size="15" />No real authentication, verification, or emails. Please use mock details.</p>
+      <p v-if="!store.apiEnabled" class="notice"><AppIcon name="info" :size="15" />No real authentication, verification, or emails. Please use mock details.</p>
     </form>
     <p class="modal-switch">
       New around here? <button type="button" class="link-btn" @click="switchTo('register')">Create an account</button>
@@ -138,12 +199,24 @@ function forgot() {
     <div>
       <span class="eyebrow">Join the community</span>
       <h1 id="auth-title">Your campus. Your people.</h1>
-      <p class="modal-desc">{{ intentHint ? intentHint.replace('Sign in', 'Create an account') : 'New accounts start as buyers. You can apply to sell any time.' }}</p>
+      <p class="modal-desc">{{ store.apiEnabled ? 'Create your CampusCart account.' : intentHint ? intentHint.replace('Sign in', 'Create an account') : 'New accounts start as buyers. You can apply to sell any time.' }}</p>
     </div>
-    <form novalidate @submit.prevent="submitRegister">
+    <form novalidate :aria-busy="submitting" @submit.prevent="submitRegister">
       <p v-if="formError" class="form-error" role="alert" style="margin-bottom: 14px">{{ formError }}</p>
-      <div class="form-grid">
-        <label class="field span-2">
+      <fieldset class="form-grid" :disabled="submitting">
+        <template v-if="store.apiEnabled">
+          <label class="field">
+            <span>First name</span>
+            <input v-model="liveNames.firstName" class="input" required autocomplete="given-name" :aria-invalid="!!errors.firstName" />
+            <span v-if="errors.firstName" class="field-error">{{ errors.firstName }}</span>
+          </label>
+          <label class="field">
+            <span>Last name</span>
+            <input v-model="liveNames.lastName" class="input" required autocomplete="family-name" :aria-invalid="!!errors.lastName" />
+            <span v-if="errors.lastName" class="field-error">{{ errors.lastName }}</span>
+          </label>
+        </template>
+        <label v-else class="field span-2">
           <span>Full name</span>
           <input v-model="reg.name" class="input" type="text" required autocomplete="name" :aria-invalid="!!errors.name" />
           <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
@@ -153,13 +226,13 @@ function forgot() {
           <input v-model="reg.studentNumber" class="input" type="text" placeholder="2024-00000" required :aria-invalid="!!errors.studentNumber" />
           <span v-if="errors.studentNumber" class="field-error">{{ errors.studentNumber }}</span>
         </label>
-        <label class="field">
+        <label v-if="!store.apiEnabled" class="field">
           <span>Department</span>
           <select v-model="reg.department" class="select">
             <option v-for="d in DEPARTMENTS" :key="d">{{ d }}</option>
           </select>
         </label>
-        <label class="field">
+        <label v-if="!store.apiEnabled" class="field">
           <span>Campus</span>
           <select v-model="reg.campus" class="select">
             <option v-for="c in CAMPUSES" :key="c">{{ c }}</option>
@@ -172,13 +245,14 @@ function forgot() {
         </label>
         <label class="field span-2">
           <span>Password</span>
-          <input v-model="reg.password" class="input" type="password" minlength="6" required autocomplete="new-password" :aria-invalid="!!errors.password" />
+          <input v-model="reg.password" class="input" type="password" :minlength="store.apiEnabled ? undefined : 6" required autocomplete="new-password" :aria-invalid="!!errors.password" />
           <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
-          <span class="field-hint">At least 6 characters. Demo only: stored in this browser, never sent anywhere.</span>
+          <span v-if="!store.apiEnabled" class="field-hint">At least 6 characters. Demo only: stored in this browser, never sent anywhere.</span>
         </label>
-      </div>
-      <p class="notice" style="margin-top: 16px"><AppIcon name="info" :size="15" />No real authentication, verification, or emails. Please use mock details. New accounts are buyers; admin access isn’t available through sign-up.</p>
-      <button type="submit" class="btn btn-primary btn-block" style="margin-top: 16px">Create demo account</button>
+      </fieldset>
+      <p v-if="!store.apiEnabled" class="notice" style="margin-top: 16px"><AppIcon name="info" :size="15" />No real authentication, verification, or emails. Please use mock details. New accounts are buyers; admin access isn’t available through sign-up.</p>
+      <p v-if="slow" class="notice" role="status">CampusCart may still be starting up. Keep this page open while we wait.</p>
+      <button type="submit" class="btn btn-primary btn-block" style="margin-top: 16px" :disabled="submitting">{{ submitting ? 'Creating account…' : store.apiEnabled ? 'Create account' : 'Create demo account' }}</button>
     </form>
     <p class="modal-switch">
       Already part of the community? <button type="button" class="link-btn" @click="switchTo('login')">Sign in</button>

@@ -1,10 +1,25 @@
 # CampusCart
 
-A frontend-only campus marketplace prototype built with Vue 3, Vue Router, TypeScript, Vite, and Tailwind CSS v4.
+A campus marketplace frontend built with Vue 3, Vue Router, TypeScript, Vite, and Tailwind CSS v4.
 
-This demo simulates the full marketplace flow without a backend: sign-in, checkout, seller approval, admin moderation, and browsing are all handled in the browser.
+The default configuration uses the CampusCart API on Render. Product browsing, sign-in, account creation, and read-only profiles use the API. Demo mode provides the simulated shopping, seller, and admin flows.
 
-## Features
+## API configuration
+
+The project's `.env` defines the public `VITE_API_URL`. To use a different server, override it in `.env.local` for development or set it in the hosting environment before running `npm run build`. Use the server base URL without an `/api` suffix. Restart Vite after changing the setting. Set `VITE_API_URL=` in `.env.local` to run demo mode.
+
+| Method and path | Frontend use |
+| --- | --- |
+| `GET /products` | Marketplace and product details from the catalog |
+| `POST /auth/login` | Email and password sign-in |
+| `POST /auth/register` | Account creation using first name, last name, student number, email, and password |
+| `GET /auth/profile` | Bearer-token verification and read-only account details |
+
+The API client is in `src/services/api.ts`. The app keeps the Bearer token in browser session storage and restores the session by calling the profile endpoint after a reload. Sign-out clears the local token. The browser sends API requests without cookies. The current wildcard CORS origin permits these requests, including the verified JSON and Authorization preflights. Cross-origin cookie authentication would require an explicit allowed origin.
+
+The [Swagger docs](https://campuscart-api-0b9d.onrender.com/api/docs) specify the auth request fields, with no schemas for successful auth responses. The adapter recognizes common token and profile field names. The live catalog returned an empty list during integration, so populated product responses and successful account responses still need validation against backend data.
+
+## Demo mode features
 
 - Public marketplace browsing with search and filtering
 - Product detail pages
@@ -39,6 +54,8 @@ Requirements:
 
 ## Demo accounts
 
+These accounts are available with `VITE_API_URL` set to an empty value.
+
 | User type               | How to access                                                                                                                        |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Guest                   | Open the app and browse without signing in.                                                                                          |
@@ -62,7 +79,7 @@ Notes:
 - Approved sellers unlock a seller workspace with product, order, payout, and review management.
 - Reports, product moderation, and user management are handled in the admin area.
 
-## Pages
+## Demo mode pages
 
 | URL                   | Page                |
 | --------------------- | ------------------- |
@@ -136,10 +153,9 @@ src/
   views/                            page components
 ```
 
-## Notes
+## Demo mode notes
 
-- This is a frontend-only prototype.
-- No real backend, authentication, payment processing, or verification system is used.
+- Demo mode handles actions in the browser and makes no marketplace API requests.
 - Passwords are mock values stored in the browser for demo purposes only.
 
 ## License

@@ -3,6 +3,7 @@ import type { RouteComponent, RouteLocationRaw, RouteRecordRaw } from 'vue-route
 import type { Page, RoutePage } from '../types'
 import { safeRedirect } from './paths'
 import { useMarketplace } from '../composables/useMarketplace'
+import { restoreApiSession, sessionStatus } from '../composables/apiState'
 import MarketplaceView from '../views/MarketplaceView.vue'
 import ProductDetailView from '../views/ProductDetailView.vue'
 import AuthView from '../views/AuthView.vue'
@@ -101,10 +102,17 @@ const router = createRouter({
   },
 })
 
-router.beforeEach((to): RouteLocationRaw | true => {
+router.beforeEach(async (to): Promise<RouteLocationRaw | true> => {
   const store = useMarketplace()
   const { access } = to.meta
   const toLogin = { name: 'login', query: { redirect: to.fullPath } }
+  if (store.apiEnabled) {
+    if (to.meta.area || !['marketplace', 'product', 'login', 'register', 'profile', 'not-found'].includes(to.meta.page)) {
+      store.showToast('This feature is currently available in demo mode only.')
+      return { name: 'marketplace' }
+    }
+    if (access !== 'public' && sessionStatus.value !== 'error') await restoreApiSession()
+  }
 
   if (access === 'guest') {
     if (store.isAdmin.value) return { path: '/admin' }

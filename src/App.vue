@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import type { Page } from './types'
 import AppHeader from './components/AppHeader.vue'
 import AppFooter from './components/AppFooter.vue'
@@ -11,9 +12,12 @@ import ProductEditorModal from './components/modals/ProductEditorModal.vue'
 import ReviewModal from './components/modals/ReviewModal.vue'
 import SimpleModals from './components/modals/SimpleModals.vue'
 import { useMarketplace } from './composables/useMarketplace'
+import { restoreApiSession, sessionStatus } from './composables/apiState'
 import { SIDEBAR_NAV } from './data/navigation'
+import { safeRedirect } from './router/paths'
 
 const store = useMarketplace()
+const router = useRouter()
 const { role, currentPage, modal, mobileMenuOpen, pendingApplications, openReports, pendingOrders } = store
 
 const sidebarItems = computed(() => (role.value === 'Buyer' ? [] : SIDEBAR_NAV[role.value]))
@@ -23,6 +27,17 @@ const sidebarCounts = computed<Partial<Record<Page, number>>>(() =>
     : { orders: pendingOrders.value },
 )
 const activePage = computed(() => currentPage.value as Page)
+onMounted(() => {
+  if (store.apiEnabled) void restoreApiSession()
+})
+
+async function retrySession() {
+  await restoreApiSession()
+  const route = router.currentRoute.value
+  if (store.isSignedIn.value && ['login', 'register'].includes(route.meta.page)) {
+    await router.replace(safeRedirect(route.query.redirect))
+  }
+}
 
 // Lock page scroll while a modal or the mobile drawer is open.
 watch(
@@ -34,6 +49,13 @@ watch(
 <template>
   <a href="#main" class="sr-only">Skip to content</a>
   <AppHeader />
+  <div v-if="sessionStatus === 'loading'" class="container notice" role="status">
+    Restoring your session. This may take a moment if CampusCart is starting up.
+  </div>
+  <div v-else-if="sessionStatus === 'error'" class="container notice" role="alert">
+    Could not restore your session.
+    <button type="button" class="link-btn" @click="retrySession()">Try again</button>
+  </div>
 
   <RouterView v-slot="{ Component, route }">
     <main id="main" class="app-main" :class="{ 'workspace-wrap': route.meta.layout === 'workspace' }">
