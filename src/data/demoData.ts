@@ -17,12 +17,6 @@ export const productImage = (photoId: string) =>
 export const HERO_IMAGE =
   'https://www.carsu.edu.ph/wp-content/uploads/2025/02/CSU-Main-Building-1024x683.jpg'
 
-export const HERO_AVATARS = [
-  'https://i.pravatar.cc/60?img=47',
-  'https://i.pravatar.cc/60?img=12',
-  'https://i.pravatar.cc/60?img=49',
-]
-
 export const SAMPLE_PRODUCT_IMAGE = productImage('photo-1590874103328-eac38a683ce7')
 
 export const CATEGORIES = [

@@ -4,7 +4,7 @@ import AppIcon from '../components/AppIcon.vue'
 import CatalogFeedback from '../components/CatalogFeedback.vue'
 import ProductGrid from '../components/ProductGrid.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { CATEGORIES, CONDITIONS, HERO_AVATARS, HERO_IMAGE } from '../data/demoData'
+import { CATEGORIES, CONDITIONS, HERO_IMAGE } from '../data/demoData'
 import { catalogStatus, loadCatalog } from '../composables/apiState'
 
 const store = useMarketplace()
@@ -60,18 +60,11 @@ const benefits = [
             <button type="button" class="btn btn-primary" @click="store.scrollToBrowse()">
               Explore the marketplace <AppIcon name="arrow-right" :size="16" />
             </button>
-            <div class="social-proof">
-              <div class="avatar-stack" aria-hidden="true">
-                <img v-for="src in HERO_AVATARS" :key="src" :src="src" alt="" />
-                <span>+2k</span>
-              </div>
-              Good finds. Even better people.
-            </div>
           </div>
         </div>
 
         <div class="hero-media">
-          <img :src="HERO_IMAGE" alt="Students walking together across a sunny university campus" />
+          <img :src="HERO_IMAGE" alt="Caraga State University main building" />
           <div class="hero-chip">
             <span class="chip-icon"><AppIcon name="home" :size="13" /></span>
             A marketplace that feels like home.
