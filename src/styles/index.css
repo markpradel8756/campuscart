@@ -970,15 +970,6 @@ a { color: inherit; }
 .auth-steps li.active span { background: var(--green); border-color: var(--green); color: #fff; }
 .auth-steps li.done { border-color: #cfe1d2; background: #fff; color: var(--green); }
 .auth-steps li.done span { background: var(--green); border-color: var(--green); color: #fff; }
-.verify-code-box {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px 14px; border-radius: 10px; border: 1px solid #cfe1d2; background: var(--sage);
-}
-.verify-code-box small { display: block; font-size: 11.5px; color: var(--ink-2); }
-.verify-code-box strong {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 20px; letter-spacing: 0.16em; color: var(--green);
-}
 .forgot-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 @media (max-width: 640px) {
   .auth-card { padding: 22px 18px 20px; }

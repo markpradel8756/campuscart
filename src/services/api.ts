@@ -129,6 +129,41 @@ export interface ApiRegistration {
   password: string
 }
 
+async function requestAppApi(path: string, body: object, options: RequestFeedback = {}): Promise<Record<string, unknown>> {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  options.signal?.addEventListener('abort', abort, { once: true })
+  if (options.signal?.aborted) abort()
+  const slowTimer = options.onSlow && setTimeout(options.onSlow, slowDelay)
+  const timeoutTimer = setTimeout(abort, 30_000)
+
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+    const isJson = response.headers.get('content-type')?.includes('application/json')
+    const payload = isJson ? record(await response.json()) : undefined
+    if (!response.ok) {
+      const msg = string(payload?.message) || string(payload?.error)
+      throw new ApiError(msg || `Email verification service returned an error (HTTP ${response.status}).`, response.status)
+    }
+    if (!payload) throw new ApiError('Unexpected response from the email verification service.')
+    return payload
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    if (options.signal?.aborted) throw error
+    if (controller.signal.aborted) throw new ApiError('Sending the verification email took too long. Please try again.')
+    throw new ApiError('Could not reach the email verification service. Please try again.')
+  } finally {
+    clearTimeout(timeoutTimer)
+    clearTimeout(slowTimer)
+    options.signal?.removeEventListener('abort', abort)
+  }
+}
+
 export const api = {
   async listProducts(onSlow: () => void): Promise<Product[]> {
     const payload = await request('/products', { onSlow })
@@ -155,5 +190,19 @@ export const api = {
     }
     const name = [string(user?.firstName), string(user?.lastName)].filter(Boolean).join(' ')
     return { id: String(id), email, name: name || string(user?.name) || email, studentNumber: string(user?.studentNumber) }
+  },
+  async sendPasswordResetCode(email: string, options?: RequestFeedback): Promise<{ challengeToken: string; expiresInMinutes: number }> {
+    const payload = await requestAppApi('/api/auth/send-reset-code', { email }, options)
+    const challengeToken = string(payload.challengeToken)
+    if (!challengeToken) throw new ApiError('Email service did not return a verification session.')
+    const expiresInMinutes = number(payload.expiresInMinutes)
+    return {
+      challengeToken,
+      expiresInMinutes: Number.isFinite(expiresInMinutes) && expiresInMinutes > 0 ? expiresInMinutes : 10,
+    }
+  },
+  async verifyPasswordResetCode(email: string, code: string, challengeToken: string, options?: RequestFeedback): Promise<void> {
+    const payload = await requestAppApi('/api/auth/verify-reset-code', { email, code, challengeToken }, options)
+    if (payload.verified !== true) throw new ApiError('Verification failed. Please try again.')
   },
 }

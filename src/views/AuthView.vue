@@ -62,7 +62,8 @@ const forgotState = reactive({
   step: 'email' as 'email' | 'verify' | 'reset',
   email: '',
   code: '',
-  expectedCode: '',
+  challengeToken: '',
+  expiresInMinutes: 10,
   newPassword: '',
   confirmPassword: '',
 })
@@ -94,20 +95,12 @@ function resetForgotFlow(keepEmail = '') {
   forgotState.step = 'email'
   forgotState.email = keepEmail
   forgotState.code = ''
-  forgotState.expectedCode = ''
+  forgotState.challengeToken = ''
+  forgotState.expiresInMinutes = 10
   forgotState.newPassword = ''
   forgotState.confirmPassword = ''
   showResetPassword.value = false
   showConfirmPassword.value = false
-}
-
-function generateVerificationCode(): string {
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    const buf = new Uint32Array(1)
-    crypto.getRandomValues(buf)
-    return String(100000 + (buf[0]! % 900000))
-  }
-  return String(100000 + Math.floor(Math.random() * 900000))
 }
 
 async function submitToApi(action: (options: { signal: AbortSignal; onSlow: () => void }) => Promise<void>) {
@@ -250,7 +243,8 @@ function forgot() {
   switchTo('forgot-password', login.email.trim() ? { email: login.email.trim() } : undefined)
 }
 
-function submitForgotEmail() {
+async function submitForgotEmail() {
+  if (submitting.value) return
   const email = forgotState.email.trim().toLowerCase()
   const e: Record<string, string> = {}
   if (!EMAIL_PATTERN.test(email)) e.email = 'Enter a valid email address.'
@@ -262,23 +256,37 @@ function submitForgotEmail() {
   errors.value = e
   formError.value = ''
   if (Object.keys(e).length) return
-  forgotState.email = email
-  forgotState.expectedCode = generateVerificationCode()
-  forgotState.code = ''
-  forgotState.step = 'verify'
-  focusFirst()
+
+  await submitToApi(async (options) => {
+    const result = await api.sendPasswordResetCode(email, options)
+    if (options.signal.aborted) return
+    forgotState.email = email
+    forgotState.challengeToken = result.challengeToken
+    forgotState.expiresInMinutes = result.expiresInMinutes
+    forgotState.code = ''
+    forgotState.step = 'verify'
+    store.showToast('Verification code sent. Check your Gmail inbox.')
+    focusFirst()
+  })
 }
 
-function resendForgotCode() {
-  forgotState.expectedCode = generateVerificationCode()
-  forgotState.code = ''
+async function resendForgotCode() {
+  if (submitting.value) return
   errors.value = {}
   formError.value = ''
-  store.showToast('A new verification code was generated.')
-  focusFirst()
+  await submitToApi(async (options) => {
+    const result = await api.sendPasswordResetCode(forgotState.email, options)
+    if (options.signal.aborted) return
+    forgotState.challengeToken = result.challengeToken
+    forgotState.expiresInMinutes = result.expiresInMinutes
+    forgotState.code = ''
+    store.showToast('A new verification code was sent to your email.')
+    focusFirst()
+  })
 }
 
 function changeForgotEmail() {
+  if (submitting.value) return
   const current = forgotState.email
   resetForgotFlow(current)
   errors.value = {}
@@ -286,20 +294,26 @@ function changeForgotEmail() {
   focusFirst()
 }
 
-function submitForgotVerify() {
+async function submitForgotVerify() {
+  if (submitting.value) return
   const entered = forgotState.code.trim()
   const e: Record<string, string> = {}
-  if (!entered) e.code = 'Enter the 6-digit verification code.'
-  else if (entered !== forgotState.expectedCode) e.code = 'That verification code does not match. Please try again.'
+  if (!entered) e.code = 'Enter the 6-digit verification code from your email.'
+  else if (!/^\d{6}$/.test(entered)) e.code = 'Verification code must be 6 digits.'
   errors.value = e
   formError.value = ''
   if (Object.keys(e).length) return
-  forgotState.newPassword = ''
-  forgotState.confirmPassword = ''
-  showResetPassword.value = false
-  showConfirmPassword.value = false
-  forgotState.step = 'reset'
-  focusFirst()
+
+  await submitToApi(async (options) => {
+    await api.verifyPasswordResetCode(forgotState.email, entered, forgotState.challengeToken, options)
+    if (options.signal.aborted) return
+    forgotState.newPassword = ''
+    forgotState.confirmPassword = ''
+    showResetPassword.value = false
+    showConfirmPassword.value = false
+    forgotState.step = 'reset'
+    focusFirst()
+  })
 }
 
 async function submitForgotReset() {
@@ -514,25 +528,22 @@ async function submitForgotReset() {
       </li>
     </ol>
 
-    <form v-if="forgotState.step === 'email'" class="form-stack" novalidate @submit.prevent="submitForgotEmail">
+    <form v-if="forgotState.step === 'email'" class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitForgotEmail">
       <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
       <label class="field">
         <span>Email (school or personal)</span>
-        <input v-model="forgotState.email" class="input" type="email" placeholder="you@university.edu.ph" required autocomplete="email" :aria-invalid="!!errors.email" />
+        <input v-model="forgotState.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
         <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
       </label>
-      <button type="submit" class="btn btn-primary btn-block">Send verification code</button>
+      <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Sending code…' : 'Send verification code' }}</button>
     </form>
 
-    <form v-else-if="forgotState.step === 'verify'" class="form-stack" novalidate @submit.prevent="submitForgotVerify">
+    <form v-else-if="forgotState.step === 'verify'" class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitForgotVerify">
       <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
-      <div class="verify-code-box" role="status">
-        <div>
-          <small>Your verification code</small>
-          <small class="muted">Email delivery is simulated here.</small>
-        </div>
-        <strong>{{ forgotState.expectedCode }}</strong>
-      </div>
+      <p class="notice notice-green" role="status">
+        <AppIcon name="mail" :size="15" />
+        We emailed a 6-digit code to {{ forgotState.email }}. Check your inbox (and Spam folder). Expires in {{ forgotState.expiresInMinutes }} minutes.
+      </p>
       <label class="field">
         <span>6-digit verification code</span>
         <input
@@ -545,14 +556,15 @@ async function submitForgotReset() {
           autocomplete="one-time-code"
           required
           :aria-invalid="!!errors.code"
+          :disabled="submitting"
         />
         <span v-if="errors.code" class="field-error">{{ errors.code }}</span>
       </label>
       <div class="forgot-actions">
-        <button type="button" class="link-btn" @click="changeForgotEmail">Change email</button>
-        <button type="button" class="link-btn" @click="resendForgotCode">Resend code</button>
+        <button type="button" class="link-btn" :disabled="submitting" @click="changeForgotEmail">Change email</button>
+        <button type="button" class="link-btn" :disabled="submitting" @click="resendForgotCode">Resend code</button>
       </div>
-      <button type="submit" class="btn btn-primary btn-block">Verify code</button>
+      <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Verifying…' : 'Verify code' }}</button>
     </form>
 
     <form v-else class="form-stack" novalidate @submit.prevent="submitForgotReset">
