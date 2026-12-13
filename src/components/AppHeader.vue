@@ -5,12 +5,12 @@ import AppLogo from './AppLogo.vue'
 import AccountActions from './AccountActions.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 import { HEADER_NAV } from '../data/navigation'
-import { initialsOf } from '../data/demoData'
+import { initialsOf } from '../data/constants'
 
 const store = useMarketplace()
 const { role, currentPage, selectedProduct, cartCount, unreadCount, mobileMenuOpen, isGuest, isAdmin, currentAccount } = store
 
-const navItems = computed(() => store.apiEnabled ? HEADER_NAV.Buyer.filter((item) => item.page === 'marketplace') : HEADER_NAV[role.value])
+const navItems = computed(() => HEADER_NAV[role.value])
 const homePage = computed(() => (role.value === 'Buyer' ? 'marketplace' : 'dashboard'))
 const isActive = (page: string) => !selectedProduct.value && currentPage.value === page
 const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
@@ -64,7 +64,7 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
           <AppIcon name="chevron-down" :size="14" />
         </button>
         <span class="v-divider" aria-hidden="true" />
-        <template v-if="!store.apiEnabled && !isAdmin">
+        <template v-if="!isAdmin">
           <button
             v-if="!isGuest"
             type="button"
@@ -102,7 +102,7 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
     <div class="container">
       <p class="subbar-left">
         <span class="status-dot" />
-        <template v-if="isAdmin">Demo admin view · actions are simulated.</template>
+        <template v-if="isAdmin">Admin workspace</template>
         <template v-else-if="currentAccount">Hi, {{ currentAccount.name.split(' ')[0] }}! Your next find is right on campus.</template>
         <template v-else>Your next find is right on campus.</template>
       </p>

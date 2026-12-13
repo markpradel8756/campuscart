@@ -2,14 +2,22 @@
 import { ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { PAYMENT_METHODS, PICKUP_LOCATIONS, money } from '../data/demoData'
+import { PAYMENT_METHODS, PICKUP_LOCATIONS, money } from '../data/constants'
 
 const store = useMarketplace()
 const { cart, cartSubtotal } = store
 
+function defaultPickupTime() {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  d.setHours(12, 0, 0, 0)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T12:00`
+}
+
 const payment = ref<string>(PAYMENT_METHODS[0])
 const location = ref<string>(PICKUP_LOCATIONS[0])
-const time = ref('2026-10-20T12:00')
+const time = ref(defaultPickupTime())
 const error = ref('')
 
 function submit() {
@@ -47,7 +55,8 @@ function submit() {
             <hr class="divider" />
             <div class="checkout-items">
               <div v-for="item in cart" :key="item.product.id" class="checkout-item">
-                <img :src="item.product.image" :alt="item.product.name" />
+                <img v-if="item.product.image" :src="item.product.image" :alt="item.product.name" />
+                <span v-else class="vendor-logo" style="width: 48px; height: 48px"><AppIcon name="box" :size="18" /></span>
                 <div class="grow">
                   <strong>{{ item.product.name }}</strong>
                   <small>{{ item.product.store }} · Qty {{ item.qty }} · {{ money(item.product.price) }} each</small>
@@ -82,7 +91,7 @@ function submit() {
                 <span v-if="error" id="time-error" class="field-error">{{ error }}</span>
               </label>
             </div>
-            <p class="notice"><AppIcon name="info" :size="15" />Demo only: no money is collected. Your seller will confirm the pickup schedule.</p>
+            <p class="notice"><AppIcon name="info" :size="15" />Your seller will confirm the pickup schedule after you place your order.</p>
           </section>
         </div>
 
@@ -95,7 +104,7 @@ function submit() {
           <div class="summary-row"><span>Payment</span><strong>{{ payment }}</strong></div>
           <div class="summary-total"><span>Total</span><span>{{ money(cartSubtotal) }}</span></div>
           <div class="summary-actions">
-            <button type="submit" class="btn btn-primary">Place sample order</button>
+            <button type="submit" class="btn btn-primary">Place order</button>
           </div>
           <p class="safety"><AppIcon name="shield" :size="14" />Stay on campus. Meet in a public place.</p>
         </aside>

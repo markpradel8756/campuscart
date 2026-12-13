@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import BaseModal from '../BaseModal.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
-import { REPORT_REASONS } from '../../data/demoData'
+import { REPORT_REASONS } from '../../data/constants'
 
 const store = useMarketplace()
 const { modal } = store
@@ -28,10 +28,10 @@ function submit() {
     <template #header="{ titleId }">
       <span class="eyebrow">Report this listing</span>
       <h2 :id="titleId">Help keep campus safe.</h2>
-      <p class="modal-desc">Reports go to the campus admin team in this demo.</p>
+      <p class="modal-desc">Reports are reviewed by the campus admin team.</p>
     </template>
     <div v-if="modal.product" class="product-mini">
-      <img :src="modal.product.image" :alt="modal.product.name" />
+      <img v-if="modal.product.image" :src="modal.product.image" :alt="modal.product.name" />
       {{ modal.product.name }}
     </div>
     <form class="form-stack" novalidate @submit.prevent="submit">

@@ -2,7 +2,7 @@
 import { computed, reactive, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
-import { CAMPUSES, DEPARTMENTS, STORE_TYPES, initialsOf } from '../data/demoData'
+import { CAMPUSES, DEPARTMENTS, STORE_TYPES, initialsOf } from '../data/constants'
 
 const props = defineProps<{ mode: 'profile' | 'store' }>()
 const store = useMarketplace()
@@ -50,27 +50,12 @@ function save() {
     errors.email = error
     return
   }
-  store.showToast(isStore.value ? 'Store details saved in this browser (demo).' : 'Profile saved in this browser (demo).')
+  store.showToast(isStore.value ? 'Store details saved.' : 'Profile saved.')
 }
 </script>
 
 <template>
-  <div v-if="store.apiEnabled && currentAccount">
-    <header class="page-head">
-      <h1>Your account</h1>
-    </header>
-    <aside class="panel profile-card">
-      <span class="avatar" aria-hidden="true">{{ initialsOf(currentAccount.name) }}</span>
-      <h2>{{ currentAccount.name }}</h2>
-      <p v-if="currentAccount.name !== currentAccount.email">{{ currentAccount.email }}</p>
-      <p v-if="currentAccount.studentNumber">Student ID {{ currentAccount.studentNumber }}</p>
-      <p v-if="currentAccount.college">College {{ currentAccount.college }}</p>
-      <button type="button" class="btn btn-secondary" @click="store.logout()">
-        <AppIcon name="logout" :size="15" /> Sign out
-      </button>
-    </aside>
-  </div>
-  <div v-else-if="currentAccount">
+  <div v-if="currentAccount">
     <header class="page-head">
       <span class="eyebrow">{{ isStore ? 'My store' : 'Your account' }}</span>
       <h1>{{ isStore ? 'Your campus store' : 'Profile & settings' }}</h1>
@@ -84,7 +69,7 @@ function save() {
         </span>
         <h2>{{ isStore ? currentAccount.storeName : currentAccount.name }}</h2>
         <p>{{ currentAccount.email }}</p>
-        <span class="badge"><AppIcon name="shield" :size="11" />{{ isStore ? 'Approved vendor' : 'Verified student · Demo' }}</span>
+        <span class="badge"><AppIcon name="shield" :size="11" />{{ isStore ? 'Approved vendor' : 'Verified student' }}</span>
         <div class="profile-facts">
           <div v-if="currentAccount.studentNumber"><AppIcon name="tag" :size="15" />{{ currentAccount.studentNumber }}</div>
           <div v-if="currentAccount.college"><AppIcon name="book" :size="15" />College {{ currentAccount.college }}</div>
@@ -145,13 +130,9 @@ function save() {
           </label>
           <label class="check-row span-2">
             <input v-model="form.notifications" type="checkbox" />
-            Email and pickup notifications (simulated)
+            Email and pickup notifications
           </label>
         </div>
-
-        <p class="notice" style="margin-top: 18px">
-          <AppIcon name="info" :size="15" />Prototype profile only. Changes are saved in this browser; authentication, verification, and preferences are simulated.
-        </p>
 
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" @click="store.logout()">

@@ -26,7 +26,7 @@ const emit = defineEmits<{ navigate: [page: Page] }>()
       </button>
       <div class="sidebar-note">
         <strong><AppIcon name="leaf" :size="14" />Campus community first.</strong>
-        <p>This is a frontend demo. No real payments or data storage.</p>
+        <p>Keep campus pickups safe, local, and welcoming.</p>
       </div>
     </div>
   </aside>

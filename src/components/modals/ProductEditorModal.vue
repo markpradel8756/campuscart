@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from '../BaseModal.vue'
 import AppIcon from '../AppIcon.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
-import { CATEGORIES, CONDITIONS } from '../../data/demoData'
+import { CATEGORIES, CONDITIONS } from '../../data/constants'
 
 const store = useMarketplace()
 const { modal } = store
@@ -11,7 +11,14 @@ const open = computed(() => modal.name === 'product-editor')
 const editing = computed(() => modal.product)
 
 const categories = CATEGORIES.filter((c) => c.name !== 'All items').map((c) => c.name)
-const form = reactive({ name: '', price: 1 as number | string, stock: 1 as number | string, category: categories[0] as string, condition: 'Like new' })
+const form = reactive({
+  name: '',
+  price: 1 as number | string,
+  stock: 1 as number | string,
+  category: categories[0] as string,
+  condition: 'Like new',
+  image: '',
+})
 const errors = ref<Record<string, string>>({})
 
 watch(open, (o) => {
@@ -19,13 +26,18 @@ watch(open, (o) => {
   errors.value = {}
   const p = modal.product
   Object.assign(form, p
-    ? { name: p.name, price: p.price, stock: p.stock, category: p.category, condition: p.condition }
-    : { name: '', price: '', stock: 1, category: categories[0], condition: 'Like new' })
+    ? { name: p.name, price: p.price, stock: p.stock, category: p.category, condition: p.condition, image: p.image }
+    : { name: '', price: '', stock: 1, category: categories[0], condition: 'Like new', image: '' })
 })
 
 function onFiles(e: Event) {
-  const files = (e.target as HTMLInputElement).files
-  if (files?.length) store.showToast(`${files.length} photo${files.length > 1 ? 's' : ''} selected for preview only. Nothing is uploaded.`)
+  const file = (e.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (typeof reader.result === 'string') form.image = reader.result
+  }
+  reader.readAsDataURL(file)
 }
 
 function save() {
@@ -37,7 +49,10 @@ function save() {
   if (form.stock === '' || !Number.isInteger(stock) || stock < 0) e.stock = 'Stock must be 0 or more.'
   errors.value = e
   if (Object.keys(e).length) return
-  store.saveProduct({ name: form.name.trim(), price, stock, category: form.category, condition: form.condition }, editing.value)
+  store.saveProduct(
+    { name: form.name.trim(), price, stock, category: form.category, condition: form.condition, image: form.image },
+    editing.value,
+  )
   store.closeModal()
 }
 </script>
@@ -47,7 +62,6 @@ function save() {
     <template #header="{ titleId }">
       <span class="eyebrow">{{ editing ? 'Update listing' : 'New listing' }}</span>
       <h2 :id="titleId">{{ editing ? 'Edit your find.' : 'List a campus find.' }}</h2>
-      <p class="modal-desc">Listings are saved in memory for this demo session only.</p>
     </template>
     <form novalidate @submit.prevent="save">
       <div class="form-grid">
@@ -79,11 +93,11 @@ function save() {
           </select>
         </label>
         <div class="field span-2">
-          <span class="field-label">Product photos (preview only)</span>
+          <span class="field-label">Product photo (optional)</span>
           <label class="file-drop">
             <AppIcon name="image" :size="20" />
-            <span>Choose photos<br /><small class="muted">A sample product image is used in this prototype.</small></span>
-            <input type="file" accept="image/*" multiple aria-label="Product photos (preview only)" @change="onFiles" />
+            <span>{{ form.image ? 'Photo selected · click to change' : 'Choose a photo' }}</span>
+            <input type="file" accept="image/*" aria-label="Product photo" @change="onFiles" />
           </label>
         </div>
       </div>

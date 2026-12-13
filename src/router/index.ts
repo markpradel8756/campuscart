@@ -57,7 +57,6 @@ const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: AuthView, props: { mode: 'login' }, meta: { page: 'login', title: 'Sign in', access: 'guest', layout: 'content' } },
   { path: '/register', name: 'register', component: AuthView, props: { mode: 'register' }, meta: { page: 'register', title: 'Create an account', access: 'guest', layout: 'content' } },
   { path: '/forgot-password', name: 'forgot-password', component: AuthView, props: { mode: 'forgot' }, meta: { page: 'forgot-password', title: 'Reset password', access: 'guest', layout: 'content' } },
-  { path: '/admin/login', name: 'admin-login', component: AuthView, props: { mode: 'admin' }, meta: { page: 'admin-login', title: 'Demo admin access', access: 'guest', layout: 'content' } },
   { path: '/sell', name: 'sell', component: SellView, meta: { page: 'sell', title: 'Become a seller', access: 'public', layout: 'content' } },
 
   buyer('/cart', 'cart', 'Your cart', CartView, 'full'),
@@ -107,25 +106,16 @@ router.beforeEach(async (to): Promise<RouteLocationRaw | true> => {
   const store = useMarketplace()
   const { access } = to.meta
   const toLogin = { name: 'login', query: { redirect: to.fullPath } }
-  if (store.apiEnabled) {
-    if (to.meta.area || !['marketplace', 'product', 'login', 'register', 'forgot-password', 'profile', 'not-found'].includes(to.meta.page)) {
-      store.showToast('This feature is currently available in demo mode only.')
-      return { name: 'marketplace' }
-    }
-    if (access !== 'public' && sessionStatus.value !== 'error') await restoreApiSession()
+  if (store.apiEnabled && access !== 'public' && sessionStatus.value !== 'error') {
+    await restoreApiSession()
   }
 
   if (access === 'guest') {
     if (store.isAdmin.value) return { path: '/admin' }
-    // Signed-in buyers may still open the separate demo admin entry (it switches accounts).
-    if (store.isSignedIn.value && to.meta.page !== 'admin-login') return safeRedirect(to.query.redirect)
+    if (store.isSignedIn.value) return safeRedirect(to.query.redirect)
     return true
   }
-  if (access === 'admin') return store.isAdmin.value ? true : { name: 'admin-login', query: { redirect: to.fullPath } }
-  if (store.isAdmin.value && access !== 'public') {
-    store.showToast('The demo admin can’t shop or message. Exit admin to browse as a buyer.')
-    return { path: '/admin' }
-  }
+  if (access === 'admin') return store.isAdmin.value ? true : store.isSignedIn.value ? { path: '/' } : toLogin
   if (access === 'buyer' && !store.isSignedIn.value) return toLogin
   if (access === 'seller') {
     if (!store.isSignedIn.value) return toLogin

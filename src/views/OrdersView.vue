@@ -19,7 +19,7 @@ const countFor = (tab: 'All' | OrderStatus) =>
 
 const cancel = (o: Order) => store.setOrderStatus(o, 'Cancelled', `Order ${o.id} was cancelled.`)
 const confirmPickup = (o: Order) => store.setOrderStatus(o, 'Completed', 'Pickup confirmed. Enjoy your campus find!')
-const confirm = (o: Order) => store.setOrderStatus(o, 'Confirmed', `Order ${o.id} confirmed. The buyer will be notified (demo).`)
+const confirm = (o: Order) => store.setOrderStatus(o, 'Confirmed', `Order ${o.id} confirmed. The buyer will be notified.`)
 const ready = (o: Order) => store.setOrderStatus(o, 'Ready for Pickup', `Order ${o.id} is ready for pickup.`)
 const review = (o: Order) => store.openModal('review', { order: o })
 </script>

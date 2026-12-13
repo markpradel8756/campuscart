@@ -27,7 +27,7 @@ function viewOrders() {
       <div class="success-icon"><AppIcon name="map-pin" :size="26" /></div>
       <h2 :id="titleId">Your campus community</h2>
     </template>
-    <p class="modal-desc">Currently browsing Main Campus. Other campuses are coming soon in this demo.</p>
+    <p class="modal-desc">Currently browsing Main Campus.</p>
     <button type="button" class="btn btn-primary btn-block" @click="store.closeModal()">Stay on Main Campus</button>
   </BaseModal>
 
@@ -44,7 +44,9 @@ function viewOrders() {
       <span class="vendor-logo" style="width: 40px; height: 40px"><AppIcon name="store" :size="18" /></span>
       {{ modal.vendor.name }} · {{ modal.vendor.permit }}
     </div>
-    <p class="notice"><AppIcon name="info" :size="15" />This is a simulated admin action.<template v-if="modal.vendor?.accountId"> The applicant’s demo account will {{ isApprove ? 'unlock seller tools' : 'show the application as not approved' }}.</template></p>
+    <p class="modal-desc">
+      {{ isApprove ? 'Approving this application unlocks seller tools for the applicant.' : 'The applicant will be notified that their application was not approved.' }}
+    </p>
     <div class="modal-actions">
       <button type="button" class="btn btn-secondary" @click="store.closeModal()">Cancel</button>
       <button type="button" class="btn" :class="isApprove ? 'btn-primary' : 'btn-danger'" @click="confirmVendor">
@@ -59,8 +61,7 @@ function viewOrders() {
       <span class="eyebrow">A good find is on its way</span>
       <h2 :id="titleId">You’re all set!</h2>
     </template>
-    <p class="modal-desc">Your sample order has been placed. Your seller will confirm your campus pickup soon.</p>
-    <p class="notice" style="text-align: left"><AppIcon name="info" :size="15" />This is a prototype. No payment was processed.</p>
+    <p class="modal-desc">Your order has been placed. Your seller will confirm your campus pickup soon.</p>
     <button type="button" class="btn btn-primary btn-block" style="margin-top: 18px" @click="viewOrders">View my orders</button>
   </BaseModal>
 </template>

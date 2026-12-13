@@ -1,6 +1,6 @@
 import type { College } from '../data/colleges'
 
-export type DemoRole = 'Buyer' | 'Seller' | 'Admin'
+export type UserRole = 'Buyer' | 'Seller' | 'Admin'
 
 export type Page =
   | 'marketplace'
@@ -21,7 +21,7 @@ export type Page =
   | 'reports'
 
 /** Every screen that has its own URL. */
-export type RoutePage = Page | 'product' | 'login' | 'register' | 'forgot-password' | 'admin-login' | 'not-found'
+export type RoutePage = Page | 'product' | 'login' | 'register' | 'forgot-password' | 'not-found'
 
 export interface Product {
   id: number
@@ -74,10 +74,9 @@ export interface ProductReport {
 
 export type ApplicationStatus = 'Pending' | 'Approved' | 'Rejected'
 
-/** A seller (vendor) application reviewed by the demo admin. */
+/** A seller (vendor) application reviewed by an admin. */
 export interface VendorApplication {
   id: number
-  /** Linked demo account, or null for seeded campus businesses. */
   accountId: string | null
   applicant: string
   email: string
@@ -97,20 +96,30 @@ export interface Account {
   id: string
   name: string
   email: string
-  /** Demo only. Stored in plain text in this browser, never sent anywhere. */
-  password: string
   studentNumber: string
   college?: College
   department: string
   campus: string
   notificationsOn: boolean
   sellerStatus: SellerStatus
+  isAdmin?: boolean
   storeName: string
   storeType: string
   storePayments: string
 }
 
-export interface DemoNotification {
+export interface Review {
+  id: number
+  orderId: string
+  store: string
+  productName: string
+  rating: number
+  text: string
+  author: string
+  date: string
+}
+
+export interface AppNotification {
   id: number
   text: string
   target: Page
@@ -129,10 +138,10 @@ export interface UserData {
   cart: CartLine[]
   saved: number[]
   messages: ChatMessage[]
-  notifications: DemoNotification[]
+  notifications: AppNotification[]
 }
 
-export type Session = { kind: 'user'; accountId: string } | { kind: 'admin' } | null
+export type Session = { kind: 'user'; accountId: string } | null
 
 export type SortOption = 'newest' | 'price-asc' | 'price-desc'
 

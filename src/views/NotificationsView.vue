@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DemoNotification } from '../types'
+import type { AppNotification } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
@@ -8,7 +8,7 @@ const { notifications, unreadCount } = store
 
 const icons: Record<string, string> = { marketplace: 'sparkle', orders: 'package', messages: 'message' }
 
-function open(n: DemoNotification) {
+function open(n: AppNotification) {
   n.read = true
   store.navigate(n.target)
 }
@@ -27,7 +27,13 @@ function open(n: DemoNotification) {
       </button>
     </header>
 
-    <div class="notif-list">
+    <div v-if="!notifications.length" class="empty-state">
+      <div class="empty-icon"><AppIcon name="bell" :size="22" /></div>
+      <h3>All caught up</h3>
+      <p>Updates about your orders and seller applications will appear here.</p>
+    </div>
+
+    <div v-else class="notif-list">
       <button v-for="n in notifications" :key="n.id" type="button" class="notif" :class="{ unread: !n.read }" @click="open(n)">
         <span class="notif-icon"><AppIcon :name="icons[n.target] ?? 'bell'" :size="17" /></span>
         <span class="grow">

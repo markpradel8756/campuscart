@@ -119,6 +119,7 @@ export interface ApiProfile {
   name: string
   email: string
   studentNumber: string
+  isAdmin?: boolean
 }
 
 export interface ApiRegistration {
@@ -189,7 +190,14 @@ export const api = {
       throw new ApiError('The API returned an unexpected account profile format.')
     }
     const name = [string(user?.firstName), string(user?.lastName)].filter(Boolean).join(' ')
-    return { id: String(id), email, name: name || string(user?.name) || email, studentNumber: string(user?.studentNumber) }
+    const roleStr = string(user?.role).toUpperCase()
+    return {
+      id: String(id),
+      email,
+      name: name || string(user?.name) || email,
+      studentNumber: string(user?.studentNumber),
+      isAdmin: roleStr === 'ADMIN',
+    }
   },
   async sendPasswordResetCode(email: string, options?: RequestFeedback): Promise<{ challengeToken: string; expiresInMinutes: number }> {
     const payload = await requestAppApi('/api/auth/send-reset-code', { email }, options)

@@ -1,4 +1,4 @@
-import type { DemoRole, Page } from '../types'
+import type { Page, UserRole } from '../types'
 
 export interface NavItem {
   label: string
@@ -6,7 +6,7 @@ export interface NavItem {
   icon: string
 }
 
-export const HEADER_NAV: Record<DemoRole, NavItem[]> = {
+export const HEADER_NAV: Record<UserRole, NavItem[]> = {
   Buyer: [
     { label: 'Marketplace', page: 'marketplace', icon: 'home' },
     { label: 'My Orders', page: 'orders', icon: 'package' },
@@ -46,7 +46,7 @@ export const SIDEBAR_NAV: Record<'Seller' | 'Admin', NavItem[]> = {
 }
 
 /** Mobile bottom bar, per view. "explore" scrolls to the marketplace browse section. */
-export const BOTTOM_NAV: Record<DemoRole, { label: string; icon: string; page: Page | 'explore' }[]> = {
+export const BOTTOM_NAV: Record<UserRole, { label: string; icon: string; page: Page | 'explore' }[]> = {
   Buyer: [
     { label: 'Home', icon: 'home', page: 'marketplace' },
     { label: 'Explore', icon: 'compass', page: 'explore' },

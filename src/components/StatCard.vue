@@ -2,7 +2,7 @@
 import AppIcon from './AppIcon.vue'
 
 withDefaults(defineProps<{ label: string; value: string | number; icon: string; hint?: string; suffix?: string; tone?: 'green' | 'yellow' }>(), {
-  hint: 'CampusCart · Demo data',
+  hint: 'CampusCart',
   suffix: '',
   tone: 'green',
 })

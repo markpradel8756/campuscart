@@ -11,9 +11,7 @@ const store = useMarketplace()
 const { role, currentPage, selectedProduct, mobileMenuOpen, isGuest, isAdmin, isApprovedSeller, currentAccount } = store
 
 const drawerItems = computed(() =>
-  store.apiEnabled
-    ? HEADER_NAV.Buyer.filter((item) => item.page === 'marketplace')
-    : role.value === 'Buyer'
+  role.value === 'Buyer'
     ? [
         ...HEADER_NAV.Buyer,
         { label: 'Shopping cart', page: 'cart' as Page, icon: 'cart' },
@@ -23,9 +21,7 @@ const drawerItems = computed(() =>
     : SIDEBAR_NAV[role.value],
 )
 
-const bottomItems = computed(() => store.apiEnabled
-  ? BOTTOM_NAV.Buyer.filter((item) => ['marketplace', 'explore', 'profile'].includes(item.page))
-  : BOTTOM_NAV[role.value])
+const bottomItems = computed(() => BOTTOM_NAV[role.value])
 
 const isActive = (page: Page | 'explore') => !selectedProduct.value && page !== 'explore' && currentPage.value === page
 
@@ -56,7 +52,7 @@ watch(mobileMenuOpen, (open) => {
             <AppIcon name="x" :size="20" />
           </button>
         </div>
-        <p class="drawer-section">{{ role === 'Buyer' ? 'Browse' : role === 'Admin' ? 'Demo admin' : 'Seller workspace' }}</p>
+        <p class="drawer-section">{{ role === 'Buyer' ? 'Browse' : role === 'Admin' ? 'Admin' : 'Seller workspace' }}</p>
         <button
           v-for="item in drawerItems"
           :key="item.page + item.label"
@@ -68,7 +64,7 @@ watch(mobileMenuOpen, (open) => {
           <AppIcon :name="item.icon" :size="17" />
           {{ item.label }}
         </button>
-        <template v-if="!store.apiEnabled && !isAdmin && !isApprovedSeller">
+        <template v-if="!isAdmin && !isApprovedSeller">
           <p class="drawer-section">Sell on campus</p>
           <button type="button" class="side-link" :class="{ active: isActive('sell') }" @click="store.navigate('sell')">
             <AppIcon name="store" :size="17" />
@@ -83,15 +79,11 @@ watch(mobileMenuOpen, (open) => {
             <RouterLink :to="store.authLocation('register')" class="btn btn-secondary btn-block">Create an account</RouterLink>
           </template>
           <button v-else type="button" class="btn btn-secondary btn-block" @click="store.logout()">
-            <AppIcon name="logout" :size="15" /> {{ isAdmin ? 'Exit demo admin' : 'Sign out' }}
+            <AppIcon name="logout" :size="15" /> Sign out
           </button>
           <button type="button" class="btn btn-ghost" @click="store.openModal('campus')">
             <AppIcon name="map-pin" :size="15" /> Main Campus
           </button>
-          <RouterLink v-if="!store.apiEnabled && !isAdmin" :to="store.authLocation('admin-login')" class="btn btn-ghost">
-            <AppIcon name="lock" :size="15" /> Demo admin access
-          </RouterLink>
-          <p v-if="!store.apiEnabled" class="field-hint">Frontend demo only. Sign-in, payments and admin access are simulated.</p>
         </div>
       </nav>
     </Transition>

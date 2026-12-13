@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { DemoRole, Order } from '../types'
-import { money } from '../data/demoData'
+import type { Order, UserRole } from '../types'
+import { money } from '../data/constants'
 import AppIcon from './AppIcon.vue'
 import StatusBadge from './StatusBadge.vue'
 
-const props = defineProps<{ order: Order; role: DemoRole }>()
+const props = defineProps<{ order: Order; role: UserRole }>()
 const emit = defineEmits<{
   cancel: [order: Order]
   confirmPickup: [order: Order]
@@ -16,7 +16,7 @@ const emit = defineEmits<{
 
 const store = computed(() => props.order.items[0]?.product.store ?? 'Campus store')
 const total = computed(() => props.order.items.reduce((sum, i) => sum + i.qty * i.product.price, 0))
-const paymentStatus = computed(() => (props.order.status === 'Completed' ? 'Paid (demo)' : 'Payment pending'))
+const paymentStatus = computed(() => (props.order.status === 'Completed' ? 'Paid' : 'Payment pending'))
 
 const pickupTime = computed(() => {
   const d = new Date(props.order.time)
@@ -57,7 +57,8 @@ const isBuyer = computed(() => props.role === 'Buyer')
 
     <div class="order-items">
       <div v-for="item in order.items" :key="item.product.id" class="order-item">
-        <img :src="item.product.image" :alt="item.product.name" />
+        <img v-if="item.product.image" :src="item.product.image" :alt="item.product.name" />
+        <span v-else class="vendor-logo" style="width: 44px; height: 44px"><AppIcon name="box" :size="18" /></span>
         <div>
           <strong>{{ item.product.name }}</strong>
           <small>Qty {{ item.qty }} · {{ money(item.product.price) }} each</small>

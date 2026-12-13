@@ -26,41 +26,27 @@ async function send() {
       <h1>Messages</h1>
     </header>
 
-    <div class="messages-grid">
-      <aside class="panel convo-list" aria-label="Conversations">
-        <button type="button" class="convo" aria-current="true">
-          <span class="avatar">BM</span>
-          <span>
-            <strong>Bea’s Book Nook</strong>
-            <small>About your campus find</small>
-            <span class="active-line">Active on Main Campus</span>
-          </span>
-        </button>
-      </aside>
+    <div v-if="!messages.length" class="empty-state">
+      <div class="empty-icon"><AppIcon name="message" :size="22" /></div>
+      <h3>No messages yet</h3>
+      <p>Start a conversation from any product listing to coordinate campus pickup.</p>
+      <button type="button" class="btn btn-primary" @click="store.navigate('marketplace')">Explore marketplace</button>
+    </div>
 
-      <section class="panel chat" aria-label="Chat with Bea’s Book Nook">
-        <header class="chat-head">
-          <span class="avatar">BM</span>
-          <div>
-            <strong>Bea’s Book Nook <span class="badge"><AppIcon name="shield" :size="11" />Verified seller</span></strong>
-            <small>Campus marketplace · Pickup questions</small>
-          </div>
-        </header>
-        <div ref="body" class="chat-body" aria-live="polite">
-          <div v-for="m in messages" :key="m.id" class="bubble" :class="{ me: m.fromMe }">
-            {{ m.text }}
-            <small>{{ m.time }}</small>
-          </div>
+    <div v-else class="panel chat" aria-label="Messages">
+      <div ref="body" class="chat-body" aria-live="polite">
+        <div v-for="m in messages" :key="m.id" class="bubble" :class="{ me: m.fromMe }">
+          {{ m.text }}
+          <small>{{ m.time }}</small>
         </div>
-        <form class="chat-form" @submit.prevent="send">
-          <label class="sr-only" for="chat-input">Message</label>
-          <input id="chat-input" v-model="draft" class="input" type="text" placeholder="Write a message..." autocomplete="off" />
-          <button type="submit" class="btn btn-primary" :disabled="!draft.trim()">
-            <AppIcon name="send" :size="15" /> Send
-          </button>
-        </form>
-        <p class="chat-note">Demo chat: messages aren’t delivered or saved.</p>
-      </section>
+      </div>
+      <form class="chat-form" @submit.prevent="send">
+        <label class="sr-only" for="chat-input">Message</label>
+        <input id="chat-input" v-model="draft" class="input" type="text" placeholder="Write a message..." autocomplete="off" />
+        <button type="submit" class="btn btn-primary" :disabled="!draft.trim()">
+          <AppIcon name="send" :size="15" /> Send
+        </button>
+      </form>
     </div>
   </div>
 </template>

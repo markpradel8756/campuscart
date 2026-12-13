@@ -4,20 +4,26 @@ import AppIcon from '../components/AppIcon.vue'
 import StatCard from '../components/StatCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { SEED_STORE, money } from '../data/demoData'
+import { money } from '../data/constants'
 
 const store = useMarketplace()
-const { role, products, orders, reports, vendors, pendingOrders, completedOrders, lowStockProducts, pendingApplications, openReports, myProducts, storeOrders, currentAccount, storeName, accounts } = store
-const approvedCount = computed(() => vendors.value.filter((v) => v.status === 'Approved').length + accounts.value.filter((a) => a.sellerStatus === 'approved' && !vendors.value.some((v) => v.accountId === a.id)).length)
+const { role, products, orders, reports, vendors, storeReviews, pendingOrders, completedOrders, lowStockProducts, pendingApplications, openReports, myProducts, storeOrders, currentAccount, storeName, accounts } = store
+const approvedCount = computed(() =>
+  vendors.value.filter((v) => v.status === 'Approved').length +
+  accounts.value.filter((a) => a.sellerStatus === 'approved' && !vendors.value.some((v) => v.accountId === a.id)).length,
+)
 
 const recentOrders = computed(() => storeOrders.value.slice(0, 4))
-// Sellers see only their store's line items in an order.
 const storeTotal = (id: string) => {
   const o = orders.value.find((x) => x.id === id)
   return o ? o.items.filter((i) => i.product.store === storeName.value).reduce((s, i) => s + i.qty * i.product.price, 0) : 0
 }
 const firstName = computed(() => currentAccount.value?.name.split(' ')[0] ?? 'there')
-const isSeedStore = computed(() => storeName.value === SEED_STORE)
+const averageRating = computed(() => {
+  if (!storeReviews.value.length) return ''
+  const avg = storeReviews.value.reduce((s, r) => s + r.rating, 0) / storeReviews.value.length
+  return avg.toFixed(1)
+})
 const pendingVendors = computed(() => vendors.value.filter((v) => v.status === 'Pending'))
 const openReportList = computed(() => reports.value.filter((r) => r.status !== 'Resolved').slice(0, 4))
 </script>
@@ -34,7 +40,7 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
       <StatCard label="Total products" :value="myProducts.length" icon="box" :hint="storeName" />
       <StatCard label="Pending orders" :value="pendingOrders" icon="clock" tone="yellow" />
       <StatCard label="Completed orders" :value="completedOrders" icon="check-circle" />
-      <StatCard v-if="isSeedStore" label="Store rating" value="4.9" suffix="/ 5" icon="star" tone="yellow" />
+      <StatCard v-if="averageRating" label="Store rating" :value="averageRating" suffix="/ 5" icon="star" tone="yellow" />
       <StatCard v-else label="Store rating" value="New" icon="star" tone="yellow" hint="Ratings appear after reviews" />
     </div>
 
@@ -45,7 +51,8 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
           <button type="button" class="link-btn" @click="store.navigate('orders')">View all <AppIcon name="arrow-right" :size="13" /></button>
         </div>
         <div v-for="o in recentOrders" :key="o.id" class="mini-row">
-          <img :src="o.items[0].product.image" :alt="o.items[0].product.name" />
+          <img v-if="o.items[0].product.image" :src="o.items[0].product.image" :alt="o.items[0].product.name" />
+          <span v-else class="attention-icon"><AppIcon name="box" :size="16" /></span>
           <div class="grow">
             <strong>{{ o.items[0].product.name }}<template v-if="o.items.length > 1"> +{{ o.items.length - 1 }} more</template></strong>
             <small>{{ o.id }} · {{ money(storeTotal(o.id)) }}</small>
@@ -61,7 +68,8 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
           <span class="badge badge-yellow">{{ lowStockProducts.length }}</span>
         </div>
         <div v-for="p in lowStockProducts" :key="p.id" class="mini-row">
-          <img :src="p.image" :alt="p.name" />
+          <img v-if="p.image" :src="p.image" :alt="p.name" />
+          <span v-else class="attention-icon"><AppIcon name="box" :size="16" /></span>
           <div class="grow">
             <strong>{{ p.name }}</strong>
             <small>{{ p.stock === 0 ? 'Out of stock' : `${p.stock} left` }}</small>
@@ -85,8 +93,8 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
     </header>
 
     <div class="stat-grid six">
-      <StatCard label="Total users" :value="(2478 + accounts.length).toLocaleString('en-PH')" icon="users" hint="Mock total incl. demo sign-ups" />
-      <StatCard label="Approved vendors" :value="46 + approvedCount" icon="store" hint="Mock total incl. demo approvals" />
+      <StatCard label="Total users" :value="accounts.length.toLocaleString('en-PH')" icon="users" />
+      <StatCard label="Approved vendors" :value="approvedCount" icon="store" />
       <StatCard label="Pending applications" :value="pendingApplications" icon="clock" tone="yellow" />
       <StatCard label="Active products" :value="products.length" icon="box" />
       <StatCard label="Open reports" :value="openReports" icon="flag" tone="yellow" />

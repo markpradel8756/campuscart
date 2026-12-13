@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { Product } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { money } from '../data/demoData'
+import { money } from '../data/constants'
 
 const store = useMarketplace()
 const { role, storeName } = store
@@ -36,7 +36,7 @@ function toggle(p: Product) {
     <div v-if="!products.length" class="empty-state">
       <div class="empty-icon"><AppIcon name="box" :size="22" /></div>
       <h3>Your store is ready for its first find</h3>
-      <p>List something you no longer need. It goes live on the marketplace right away (demo).</p>
+      <p>List something you no longer need so students on campus can find it.</p>
       <button type="button" class="btn btn-primary" @click="store.openModal('product-editor')"><AppIcon name="plus" :size="16" /> Add product</button>
     </div>
 
@@ -54,7 +54,8 @@ function toggle(p: Product) {
           <tr v-for="p in products" :key="p.id">
             <td>
               <div class="table-product">
-                <img :src="p.image" :alt="p.name" />
+                <img v-if="p.image" :src="p.image" :alt="p.name" />
+                <span v-else class="vendor-logo" style="width: 44px; height: 44px"><AppIcon name="box" :size="18" /></span>
                 <div>
                   <strong>{{ p.name }}</strong>
                   <small>{{ p.category }} · {{ p.condition }}</small>

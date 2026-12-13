@@ -15,9 +15,8 @@ watch(open, (o) => { if (o) { rating.value = 5; text.value = ''; error.value = '
 
 function submit() {
   if (!text.value.trim()) { error.value = 'Please share a few words about your find.'; return }
-  if (modal.order) modal.order.reviewed = true
+  if (modal.order) store.submitReview(modal.order, rating.value, text.value.trim())
   store.closeModal()
-  store.showToast('Thank you for your review! It helps the whole campus.')
 }
 </script>
 
@@ -29,7 +28,7 @@ function submit() {
       <p class="modal-desc">Your experience helps other students shop with confidence.</p>
     </template>
     <div v-if="modal.order" class="product-mini">
-      <img :src="modal.order.items[0].product.image" :alt="modal.order.items[0].product.name" />
+      <img v-if="modal.order.items[0].product.image" :src="modal.order.items[0].product.image" :alt="modal.order.items[0].product.name" />
       {{ modal.order.items[0].product.name }} · {{ modal.order.id }}
     </div>
     <form class="form-stack" novalidate @submit.prevent="submit">

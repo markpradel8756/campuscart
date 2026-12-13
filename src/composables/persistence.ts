@@ -1,43 +1,30 @@
 import type {
   Account,
+  AppNotification,
   CartItem,
   ChatMessage,
-  DemoNotification,
   Order,
   Page,
   Product,
   ProductReport,
+  Review,
   Session,
   UserData,
   VendorApplication,
 } from '../types'
-import {
-  createAccounts,
-  createAllUserData,
-  createOrders,
-  createProducts,
-  createReports,
-  createUserData,
-  createVendors,
-} from '../data/demoData'
+import { createUserData } from '../data/constants'
 import { isCollege } from '../data/colleges'
 
-/*
- * Demo persistence. Only mock data lives here, in this browser's localStorage.
- * Anything missing, malformed, or from an older version falls back to seed data
- * field by field, so a bad value never breaks the app.
- */
-
-export const STORAGE_KEY = 'campuscart-demo'
-/** Saved data from before the CampusCart rename used this key. */
-const LEGACY_KEYS = ['campus-market-demo']
-const VERSION = 3
+export const STORAGE_KEY = 'campuscart-state'
+const LEGACY_KEYS = ['campus-market-demo', 'campuscart-demo']
+const VERSION = 4
 
 export interface PersistedState {
   products: Product[]
   orders: Order[]
   reports: ProductReport[]
   vendors: VendorApplication[]
+  reviews: Review[]
   accounts: Account[]
   userData: Record<string, UserData>
   session: Session
@@ -45,21 +32,19 @@ export interface PersistedState {
 
 export type LoadResult = { state: PersistedState; notice: string | null }
 
-export function createSeedState(): PersistedState {
-  const products = createProducts()
-  const accounts = createAccounts()
+export function createEmptyState(): PersistedState {
   return {
-    products,
-    orders: createOrders(products),
-    reports: createReports(),
-    vendors: createVendors(),
-    accounts,
-    userData: createAllUserData(accounts),
+    products: [],
+    orders: [],
+    reports: [],
+    vendors: [],
+    reviews: [],
+    accounts: [],
+    userData: {},
     session: null,
   }
 }
 
-// ── tiny guards ──────────────────────────────────────────────
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isStr = (v: unknown): v is string => typeof v === 'string'
@@ -80,7 +65,18 @@ function list<T>(v: unknown, parse: (x: unknown) => T | null): T[] | null {
 
 const parseProduct = (v: unknown): Product | null =>
   isObj(v) && isNum(v.id) && isStr(v.name) && isNum(v.price) && isStr(v.category) && isStr(v.condition) && isStr(v.store) && isStr(v.image) && isNum(v.stock)
-    ? { id: v.id, name: v.name, price: v.price, category: v.category, condition: v.condition, store: v.store, image: v.image, stock: Math.max(0, Math.floor(v.stock)), rating: str(v.rating, 'New') }
+    ? {
+        id: v.id,
+        name: v.name,
+        price: v.price,
+        category: v.category,
+        condition: v.condition,
+        store: v.store,
+        image: v.image,
+        stock: Math.max(0, Math.floor(v.stock)),
+        rating: str(v.rating),
+        description: isStr(v.description) ? v.description : undefined,
+      }
     : null
 
 const parseCartItem = (v: unknown): CartItem | null => {
@@ -93,7 +89,17 @@ const parseOrder = (v: unknown): Order | null => {
   if (!isObj(v) || !isStr(v.id) || !oneOf(v.status, ORDER_STATUSES) || !isStr(v.buyerId)) return null
   const items = list(v.items, parseCartItem)
   if (!items?.length) return null
-  return { id: v.id, items, status: v.status, payment: str(v.payment, 'Cash on pickup'), location: str(v.location), time: str(v.time), reviewed: v.reviewed === true, buyerId: v.buyerId, buyerName: str(v.buyerName, 'Campus buyer') }
+  return {
+    id: v.id,
+    items,
+    status: v.status,
+    payment: str(v.payment, 'Cash on pickup'),
+    location: str(v.location),
+    time: str(v.time),
+    reviewed: v.reviewed === true,
+    buyerId: v.buyerId,
+    buyerName: str(v.buyerName, 'Campus buyer'),
+  }
 }
 
 const parseReport = (v: unknown): ProductReport | null =>
@@ -104,23 +110,55 @@ const parseReport = (v: unknown): ProductReport | null =>
 const parseVendor = (v: unknown): VendorApplication | null =>
   isObj(v) && isNum(v.id) && isStr(v.name) && oneOf(v.status, APP_STATUSES)
     ? {
-        id: v.id, accountId: isStr(v.accountId) ? v.accountId : null, applicant: str(v.applicant), email: str(v.email), name: v.name,
-        type: str(v.type, 'Student-owned store'), status: v.status, permit: str(v.permit, 'Not required'), campus: str(v.campus, 'Main Campus'),
-        location: str(v.location), category: str(v.category, 'Others'), description: str(v.description),
+        id: v.id,
+        accountId: isStr(v.accountId) ? v.accountId : null,
+        applicant: str(v.applicant),
+        email: str(v.email),
+        name: v.name,
+        type: str(v.type, 'Student-owned store'),
+        status: v.status,
+        permit: str(v.permit, 'Not required'),
+        campus: str(v.campus, 'Main Campus'),
+        location: str(v.location),
+        category: str(v.category, 'Others'),
+        description: str(v.description),
+      }
+    : null
+
+const parseReview = (v: unknown): Review | null =>
+  isObj(v) && isNum(v.id) && isStr(v.orderId) && isStr(v.store) && isNum(v.rating) && isStr(v.text)
+    ? {
+        id: v.id,
+        orderId: v.orderId,
+        store: v.store,
+        productName: str(v.productName),
+        rating: Math.max(1, Math.min(5, Math.round(v.rating))),
+        text: v.text,
+        author: str(v.author, 'Campus buyer'),
+        date: str(v.date),
       }
     : null
 
 const parseAccount = (v: unknown): Account | null =>
-  isObj(v) && isStr(v.id) && isStr(v.name) && isStr(v.email) && isStr(v.password)
+  isObj(v) && isStr(v.id) && isStr(v.name) && isStr(v.email)
     ? {
-        id: v.id, name: v.name, email: v.email, password: v.password, studentNumber: str(v.studentNumber), department: str(v.department, 'College of Engineering'),
+        id: v.id,
+        name: v.name,
+        email: v.email,
+        studentNumber: str(v.studentNumber),
+        department: str(v.department, 'College of Engineering'),
         college: isCollege(v.college) ? v.college : undefined,
-        campus: str(v.campus, 'Main Campus'), notificationsOn: v.notificationsOn !== false, sellerStatus: oneOf(v.sellerStatus, SELLER_STATUSES) ? v.sellerStatus : 'none',
-        storeName: str(v.storeName), storeType: str(v.storeType, 'Student-owned store'), storePayments: str(v.storePayments, 'Cash on pickup'),
+        campus: str(v.campus, 'Main Campus'),
+        notificationsOn: v.notificationsOn !== false,
+        sellerStatus: oneOf(v.sellerStatus, SELLER_STATUSES) ? v.sellerStatus : 'none',
+        isAdmin: v.isAdmin === true,
+        storeName: str(v.storeName),
+        storeType: str(v.storeType, 'Student-owned store'),
+        storePayments: str(v.storePayments, 'Cash on pickup'),
       }
     : null
 
-const parseNotification = (v: unknown): DemoNotification | null =>
+const parseNotification = (v: unknown): AppNotification | null =>
   isObj(v) && isNum(v.id) && isStr(v.text) && oneOf(v.target, PAGES) ? { id: v.id, text: v.text, target: v.target, read: v.read === true } : null
 
 const parseMessage = (v: unknown): ChatMessage | null =>
@@ -131,52 +169,52 @@ const parseUserData = (v: unknown): UserData | null => {
   return {
     cart: list(v.cart, (c) => (isObj(c) && isNum(c.productId) && isNum(c.qty) ? { productId: c.productId, qty: Math.max(1, Math.floor(c.qty)) } : null)) ?? [],
     saved: list(v.saved, (n) => (isNum(n) ? n : null)) ?? [],
-    messages: list(v.messages, parseMessage) ?? createUserData().messages,
+    messages: list(v.messages, parseMessage) ?? [],
     notifications: list(v.notifications, parseNotification) ?? [],
   }
 }
 
 export function loadState(): LoadResult {
-  const seed = createSeedState()
+  const empty = createEmptyState()
   let raw: string | null = null
   try {
     LEGACY_KEYS.forEach((k) => window.localStorage.removeItem(k))
     raw = window.localStorage.getItem(STORAGE_KEY)
   } catch {
-    return { state: seed, notice: 'This browser blocks storage, so demo changes will reset on refresh.' }
+    return { state: empty, notice: null }
   }
-  if (!raw) return { state: seed, notice: null }
+  if (!raw) return { state: empty, notice: null }
 
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return { state: seed, notice: 'Saved demo data was unreadable, so the demo was reset.' }
+    return { state: empty, notice: null }
   }
   if (!isObj(parsed) || parsed.version !== VERSION || !isObj(parsed.data)) {
-    return { state: seed, notice: 'Saved demo data was out of date, so the demo was reset.' }
+    return { state: empty, notice: null }
   }
 
   const d = parsed.data
-  const accounts = list(d.accounts, parseAccount)
+  const accounts = list(d.accounts, parseAccount) ?? []
   const state: PersistedState = {
-    products: list(d.products, parseProduct) ?? seed.products,
-    orders: list(d.orders, parseOrder) ?? seed.orders,
-    reports: list(d.reports, parseReport) ?? seed.reports,
-    vendors: list(d.vendors, parseVendor) ?? seed.vendors,
-    accounts: accounts?.length ? accounts : seed.accounts,
+    products: list(d.products, parseProduct) ?? [],
+    orders: list(d.orders, parseOrder) ?? [],
+    reports: list(d.reports, parseReport) ?? [],
+    vendors: list(d.vendors, parseVendor) ?? [],
+    reviews: list(d.reviews, parseReview) ?? [],
+    accounts,
     userData: {},
     session: null,
   }
 
   const savedUserData = isObj(d.userData) ? d.userData : {}
   for (const acc of state.accounts) {
-    state.userData[acc.id] = parseUserData(savedUserData[acc.id]) ?? createUserData(acc.id === 'acc-jamie')
+    state.userData[acc.id] = parseUserData(savedUserData[acc.id]) ?? createUserData()
   }
 
   const s = d.session
-  if (isObj(s) && s.kind === 'admin') state.session = { kind: 'admin' }
-  else if (isObj(s) && s.kind === 'user' && isStr(s.accountId) && state.accounts.some((a) => a.id === s.accountId)) {
+  if (isObj(s) && s.kind === 'user' && isStr(s.accountId) && state.accounts.some((a) => a.id === s.accountId)) {
     state.session = { kind: 'user', accountId: s.accountId }
   }
   return { state, notice: null }
@@ -189,13 +227,5 @@ export function saveState(state: PersistedState): boolean {
     return true
   } catch {
     return false
-  }
-}
-
-export function clearState() {
-  try {
-    window.localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    /* storage unavailable: nothing to clear */
   }
 }

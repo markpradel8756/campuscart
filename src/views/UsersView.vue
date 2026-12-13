@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { initialsOf } from '../data/demoData'
+import { initialsOf } from '../data/constants'
 import type { Account } from '../types'
 
 const store = useMarketplace()
@@ -63,7 +63,7 @@ const shortDept = (d: string) => d.replace(/^College of /, '')
               <div class="table-actions">
                 <span class="verified"><AppIcon name="check-circle" :size="14" />Verified</span>
                 <span class="muted" aria-hidden="true">·</span>
-                <button type="button" class="link-btn" @click="store.showToast(`${u.name} · ${u.email} · ${roleLabel(u)}. Full profiles aren’t part of this prototype.`)">
+                <button type="button" class="link-btn" @click="store.showToast(`${u.name} · ${u.email} · ${roleLabel(u)}`)">
                   View details
                 </button>
               </div>

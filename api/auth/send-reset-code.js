@@ -53,9 +53,6 @@ export default async function handler(req, res) {
   if (!EMAIL_PATTERN.test(email)) {
     return sendJson(res, 400, { message: 'Enter a valid email address.' })
   }
-  if (email.endsWith('@campuscart.demo')) {
-    return sendJson(res, 400, { message: 'Demo admin passwords cannot be reset by email.' })
-  }
 
   const { code, challengeToken, expiresInMinutes } = createChallenge(email, config.secret)
 

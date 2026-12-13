@@ -904,8 +904,6 @@ a { color: inherit; }
 .footer-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .footer-reset { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); }
 .footer-reset:hover { color: var(--green); }
-.demo-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--sage); border: 1px solid #dceadb; font-size: 11.5px; color: var(--dark); }
-.demo-hint code { font-family: inherit; font-weight: 700; word-break: break-all; }
 .form-error { padding: 9px 12px; border-radius: 9px; background: var(--red-bg); color: #a2433b; font-size: 12.5px; border: 1px solid #f0d6d3; }
 .sell-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
 .status-card { display: flex; flex-direction: column; gap: 14px; }
@@ -944,7 +942,6 @@ a { color: inherit; }
 @media (max-width: 360px) {
   .subbar-link span { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
 }
-.demo-hint .link-btn { white-space: nowrap; }
 
 /* ───────────────────────── Auth pages (round 3) ───────────────────────── */
 .auth-page { max-width: 460px; margin: 6px auto 0; }

@@ -4,7 +4,7 @@ import AppIcon from '../components/AppIcon.vue'
 import CatalogFeedback from '../components/CatalogFeedback.vue'
 import QuantityStepper from '../components/QuantityStepper.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { money } from '../data/demoData'
+import { initialsOf, money } from '../data/constants'
 import { catalogStatus, loadCatalog } from '../composables/apiState'
 
 const props = defineProps<{ id: number }>()
@@ -27,14 +27,9 @@ const product = computed(() => found.value!)
 const inCart = computed(() => store.cart.value.find((i) => i.product.id === product.value.id)?.qty ?? 0)
 const soldOut = computed(() => product.value.stock < 1)
 const saved = computed(() => store.savedIds.value.includes(product.value.id))
-const initials = computed(() =>
-  product.value.store === 'Bea’s Book Nook' ? 'BM' : product.value.store
-    .replace(/[’']s\b/g, '')
-    .split(/\s+/)
-    .filter((w) => /^[A-Z]/.test(w))
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join(''),
+const initials = computed(() => initialsOf(product.value.store))
+const productReviews = computed(() =>
+  store.reviews.value.filter((r) => r.store === product.value.store),
 )
 
 function addToCart() {
@@ -57,7 +52,7 @@ function report() {
         <AppIcon name="chevron-left" :size="15" /> Back to marketplace
       </button>
 
-      <CatalogFeedback v-if="store.apiEnabled && catalogStatus !== 'ready'" />
+      <CatalogFeedback v-if="!found && store.apiEnabled && catalogStatus === 'loading'" />
       <div v-else-if="!found" class="empty-state">
         <div class="empty-icon"><AppIcon name="search" :size="22" /></div>
         <h3>This find isn’t on CampusCart anymore</h3>
@@ -70,7 +65,6 @@ function report() {
           <img v-if="product.image" :src="product.image" :alt="product.name" />
           <span v-else class="product-no-image"><AppIcon name="box" :size="24" />No photo</span>
           <button
-            v-if="!store.apiEnabled"
             type="button"
             class="save-btn"
             :class="{ saved }"
@@ -87,36 +81,35 @@ function report() {
           <h1>{{ product.name }}</h1>
           <span v-if="product.condition" class="badge">{{ product.condition }}</span>
           <p class="detail-price">{{ money(product.price) }}</p>
-          <p v-if="store.apiEnabled && product.description" class="detail-desc">{{ product.description }}</p>
-          <p v-else-if="!store.apiEnabled" class="detail-desc">
-            A great campus find, ready for its next chapter. Well cared for and exactly as pictured. Meet safely on campus for pickup.
+          <p class="detail-desc">
+            {{ product.description || 'A great campus find, ready for its next chapter. Well cared for and exactly as pictured. Meet safely on campus for pickup.' }}
           </p>
 
           <div class="seller-panel">
             <span class="avatar">{{ initials || 'CM' }}</span>
             <div>
               <strong>{{ product.store }}</strong>
-              <small v-if="!store.apiEnabled"><AppIcon name="shield" :size="12" />Verified campus seller</small>
+              <small><AppIcon name="shield" :size="12" />Verified campus seller</small>
             </div>
             <span v-if="product.rating" class="rating"><AppIcon name="star" :size="13" />{{ product.rating }}</span>
           </div>
 
           <div class="detail-qty">
-            <QuantityStepper v-if="!store.apiEnabled" v-model="qty" :max="Math.max(1, product.stock)" label="Quantity to add" />
+            <QuantityStepper v-model="qty" :max="Math.max(1, product.stock)" label="Quantity to add" />
             <span>
               {{ soldOut ? 'Currently unavailable' : `${product.stock} available` }}
               <template v-if="inCart"> · {{ inCart }} in your cart</template>
             </span>
           </div>
 
-          <div v-if="!store.apiEnabled" class="detail-actions">
+          <div class="detail-actions">
             <button type="button" class="btn btn-secondary" :disabled="soldOut" @click="addToCart">
               <AppIcon name="cart" :size="16" /> Add to cart
             </button>
             <button type="button" class="btn btn-primary" :disabled="soldOut" @click="buyNow">Buy now</button>
           </div>
 
-          <div v-if="!store.apiEnabled" class="detail-links">
+          <div class="detail-links">
             <button type="button" class="link-btn" @click="store.navigate('messages')">
               <AppIcon name="message" :size="15" /> Message seller
             </button>
@@ -125,14 +118,14 @@ function report() {
             </button>
           </div>
 
-          <div v-if="!store.apiEnabled" class="feedback">
+          <div v-if="productReviews.length" class="feedback">
             <h3>What students are saying</h3>
-            <blockquote>
-              <span class="stars" aria-label="5 out of 5 stars">
-                <AppIcon v-for="n in 5" :key="n" name="star" :size="12" />
+            <blockquote v-for="r in productReviews.slice(0, 3)" :key="r.id">
+              <span class="stars" :aria-label="`${r.rating} out of 5 stars`">
+                <AppIcon v-for="n in r.rating" :key="n" name="star" :size="12" />
               </span>
-              <p>“Easy pickup and just as described. Thank you!”</p>
-              <cite>— Andrea M.</cite>
+              <p>“{{ r.text }}”</p>
+              <cite>— {{ r.author }}</cite>
             </blockquote>
           </div>
         </div>

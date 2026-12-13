@@ -15,7 +15,13 @@ const { reports } = store
       <p>Help keep our campus marketplace safe and trustworthy.</p>
     </header>
 
-    <div class="card-list">
+    <div v-if="!reports.length" class="empty-state">
+      <div class="empty-icon"><AppIcon name="flag" :size="22" /></div>
+      <h3>No product reports</h3>
+      <p>Submitted listing reports will appear here.</p>
+    </div>
+
+    <div v-else class="card-list">
       <article v-for="r in reports" :key="r.id" class="report-card">
         <div class="report-top">
           <div>

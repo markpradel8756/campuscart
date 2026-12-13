@@ -2,10 +2,13 @@
 import { computed } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { SEED_STORE, SELLER_REVIEWS } from '../data/demoData'
 
-const { storeName } = useMarketplace()
-const isSeedStore = computed(() => storeName.value === SEED_STORE)
+const { storeReviews } = useMarketplace()
+const summary = computed(() => {
+  if (!storeReviews.value.length) return 'No reviews yet'
+  const avg = storeReviews.value.reduce((s, r) => s + r.rating, 0) / storeReviews.value.length
+  return `${avg.toFixed(1)} average rating · ${storeReviews.value.length} student review${storeReviews.value.length === 1 ? '' : 's'}`
+})
 </script>
 
 <template>
@@ -13,12 +16,12 @@ const isSeedStore = computed(() => storeName.value === SEED_STORE)
     <header class="page-head">
       <span class="eyebrow">Reviews</span>
       <h1>A little love from campus</h1>
-      <p>{{ isSeedStore ? '4.9 average rating · 24 student reviews' : 'No reviews yet' }}</p>
+      <p>{{ summary }}</p>
     </header>
 
-    <div v-if="isSeedStore" class="reviews-grid">
-      <article v-for="r in SELLER_REVIEWS" :key="r.author" class="review-card">
-        <span class="stars" aria-label="5 out of 5 stars"><AppIcon v-for="n in 5" :key="n" name="star" :size="14" /></span>
+    <div v-if="storeReviews.length" class="reviews-grid">
+      <article v-for="r in storeReviews" :key="r.id" class="review-card">
+        <span class="stars" :aria-label="`${r.rating} out of 5 stars`"><AppIcon v-for="n in r.rating" :key="n" name="star" :size="14" /></span>
         <blockquote>“{{ r.text }}”</blockquote>
         <cite>— {{ r.author }} <span class="badge"><AppIcon name="check" :size="11" />Verified purchase</span></cite>
       </article>

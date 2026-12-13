@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { CATEGORIES, PICKUP_LOCATIONS, STORE_TYPES } from '../data/demoData'
+import { CATEGORIES, PICKUP_LOCATIONS, STORE_TYPES } from '../data/constants'
 
 const store = useMarketplace()
 const { currentAccount, isGuest, isAdmin, myApplication } = store
@@ -45,7 +45,7 @@ const steps = computed(() => [
   { title: 'Application submitted', text: 'We have your store details.', state: 'done' },
   {
     title: 'Admin review',
-    text: status.value === 'pending' ? 'A campus admin is reviewing it now (simulated).' : status.value === 'rejected' ? 'Not approved this time.' : 'Reviewed.',
+    text: status.value === 'pending' ? 'A campus admin is reviewing your application.' : status.value === 'rejected' ? 'Not approved this time.' : 'Reviewed.',
     state: status.value === 'pending' ? 'current' : 'done',
   },
   { title: 'Seller tools unlocked', text: 'List finds, manage stock and orders.', state: status.value === 'approved' ? 'done' : '' },
@@ -66,13 +66,13 @@ const steps = computed(() => [
         <section v-if="isGuest" class="panel guest-panel">
           <div class="empty-icon"><AppIcon name="store" :size="22" /></div>
           <h2 class="panel-title">Sign in to apply</h2>
-          <p class="muted" style="margin: 6px 0 18px; font-size: 13px">Seller applications are linked to your demo account.</p>
+          <p class="muted" style="margin: 6px 0 18px; font-size: 13px">Seller applications are linked to your CampusCart account.</p>
           <RouterLink :to="{ name: 'login', query: { redirect: '/sell' } }" class="btn btn-primary">Sign in</RouterLink>
           <RouterLink :to="{ name: 'register', query: { redirect: '/sell' } }" class="btn btn-secondary">Create an account</RouterLink>
         </section>
 
         <section v-else-if="isAdmin" class="panel guest-panel">
-          <h2 class="panel-title">You’re in the demo admin</h2>
+          <h2 class="panel-title">Admin account</h2>
           <p class="muted" style="margin: 6px 0 18px; font-size: 13px">Review applications from the admin workspace instead.</p>
           <button type="button" class="btn btn-primary" @click="store.navigate('vendors')">Open seller applications</button>
         </section>
@@ -84,7 +84,7 @@ const steps = computed(() => [
           <div class="form-grid">
             <label class="field span-2">
               <span>Store name</span>
-              <input v-model="form.name" class="input" type="text" placeholder="e.g. Jamie’s Study Finds" required :aria-invalid="!!errors.name" />
+              <input v-model="form.name" class="input" type="text" placeholder="e.g. Campus Study Finds" required :aria-invalid="!!errors.name" />
               <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
             </label>
             <label class="field">
@@ -121,8 +121,7 @@ const steps = computed(() => [
             </label>
             <span v-if="errors.agree" class="field-error span-2">{{ errors.agree }}</span>
           </div>
-          <p class="notice" style="margin-top: 18px"><AppIcon name="info" :size="15" />Simulated application. No documents are checked and nothing is sent anywhere.</p>
-          <div class="form-actions">
+          <div class="form-actions" style="margin-top: 18px">
             <button v-if="reapplying" type="button" class="btn btn-secondary" @click="reapplying = false">Cancel</button>
             <span v-else />
             <button type="submit" class="btn btn-primary">Submit application</button>
@@ -153,7 +152,6 @@ const steps = computed(() => [
               <span><strong>{{ s.title }}</strong><small>{{ s.text }}</small></span>
             </li>
           </ol>
-          <p v-if="status === 'pending'" class="notice"><AppIcon name="info" :size="15" />Demo tip: open “Demo admin” to approve or reject this application, then sign back in here.</p>
           <div class="card-actions">
             <button v-if="status === 'approved'" type="button" class="btn btn-primary" @click="store.setSellerMode(true)">Go to seller dashboard</button>
             <button v-if="status === 'rejected'" type="button" class="btn btn-primary" @click="startReapply">Apply again</button>
@@ -166,7 +164,7 @@ const steps = computed(() => [
         <h2 class="panel-title">Why sell on campus?</h2>
         <ul class="perk-list">
           <li><AppIcon name="walk" :size="15" />No shipping. Meet buyers a short walk away.</li>
-          <li><AppIcon name="tag" :size="15" />₱0 platform fees in this demo.</li>
+          <li><AppIcon name="tag" :size="15" />₱0 platform fees for campus sellers.</li>
           <li><AppIcon name="leaf" :size="15" />Give pre-loved finds a new beginning.</li>
           <li><AppIcon name="shield" :size="15" />Every store is reviewed by a campus admin.</li>
         </ul>

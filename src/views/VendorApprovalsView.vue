@@ -18,7 +18,13 @@ const list = computed(() => [...vendors.value].reverse())
       <p>Review campus businesses before they join the marketplace. Decisions update the applicant’s account right away.</p>
     </header>
 
-    <div class="card-list">
+    <div v-if="!list.length" class="empty-state">
+      <div class="empty-icon"><AppIcon name="store" :size="22" /></div>
+      <h3>No vendor applications yet</h3>
+      <p>New seller applications will appear here for review.</p>
+    </div>
+
+    <div v-else class="card-list">
       <article v-for="v in list" :key="v.id" class="vendor-card">
         <div class="vendor-top">
           <span class="vendor-logo"><AppIcon name="store" :size="20" /></span>
@@ -28,7 +34,7 @@ const list = computed(() => [...vendors.value].reverse())
           </div>
           <StatusBadge :status="v.status" />
         </div>
-        <p class="applicant">Applicant: <b>{{ v.applicant || 'Campus business' }}</b><template v-if="v.email"> · {{ v.email }}</template><template v-if="v.accountId"> · Demo account</template></p>
+        <p class="applicant">Applicant: <b>{{ v.applicant || 'Campus business' }}</b><template v-if="v.email"> · {{ v.email }}</template></p>
         <p v-if="v.description" class="applicant">{{ v.description }}</p>
         <div class="facts">
           <div><small>Permit</small><span>{{ v.permit }}</span></div>

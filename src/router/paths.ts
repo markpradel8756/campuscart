@@ -1,7 +1,7 @@
-import type { DemoRole, Page } from '../types'
+import type { Page, UserRole } from '../types'
 
 /** The URL for a page in a given view, e.g. Orders is /orders for buyers but /seller/orders in the seller workspace. */
-export function pathFor(page: Page, role: DemoRole): string {
+export function pathFor(page: Page, role: UserRole): string {
   const shared: Partial<Record<Page, string>> = { marketplace: '/', cart: '/cart', checkout: '/checkout', sell: '/sell' }
   if (shared[page]) return shared[page]!
   if (role === 'Admin') {
@@ -22,6 +22,6 @@ export function pathFor(page: Page, role: DemoRole): string {
 export function safeRedirect(value: unknown, fallback = '/'): string {
   const v = Array.isArray(value) ? value[0] : value
   if (typeof v !== 'string' || !v.startsWith('/') || v.startsWith('//')) return fallback
-  if (/^\/(login|register|forgot-password|admin\/login)(\?|$)/.test(v)) return fallback
+  if (/^\/(login|register|forgot-password)(\?|$)/.test(v)) return fallback
   return v
 }

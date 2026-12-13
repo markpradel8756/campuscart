@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Product } from '../types'
-import { money } from '../data/demoData'
+import { money } from '../data/constants'
 import AppIcon from './AppIcon.vue'
 
 defineProps<{ product: Product; saved: boolean; readOnly?: boolean }>()
