@@ -24,7 +24,11 @@ export async function loadCatalog() {
 }
 
 const tokenKey = 'campuscart-api-token'
-const collegeKey = (email: string) => `campuscart-api-college:${email.trim().toLowerCase()}`
+const localSessionKey = 'campuscart-api-local-session'
+const normalizeEmail = (email: string) => email.trim().toLowerCase()
+const collegeKey = (email: string) => `campuscart-api-college:${normalizeEmail(email)}`
+const profileKey = (email: string) => `campuscart-api-profile:${normalizeEmail(email)}`
+const resetKey = (email: string) => `campuscart-api-reset:${normalizeEmail(email)}`
 
 // The live registration API has no college field, so keep the selection with this browser's account data.
 export function saveApiCollege(email: string, college: College) {
@@ -44,6 +48,101 @@ function readApiCollege(email: string): College | undefined {
   }
 }
 
+export function saveApiProfileCache(profile: ApiProfile) {
+  try {
+    localStorage.setItem(profileKey(profile.email), JSON.stringify({
+      id: profile.id,
+      name: profile.name,
+      email: normalizeEmail(profile.email),
+      studentNumber: profile.studentNumber,
+    }))
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function readApiProfileCache(email: string): ApiProfile | null {
+  try {
+    const raw = localStorage.getItem(profileKey(email))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<ApiProfile>
+    if (!parsed || typeof parsed.email !== 'string') return null
+    return {
+      id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `local-${normalizeEmail(email)}`,
+      name: typeof parsed.name === 'string' && parsed.name ? parsed.name : parsed.email,
+      email: normalizeEmail(parsed.email),
+      studentNumber: typeof parsed.studentNumber === 'string' ? parsed.studentNumber : '',
+    }
+  } catch {
+    return null
+  }
+}
+
+async function hashPassword(email: string, password: string): Promise<string> {
+  const input = `${normalizeEmail(email)}:${password}`
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const bytes = new TextEncoder().encode(input)
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  // Deterministic fallback when Web Crypto is unavailable (non-secure context).
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`
+}
+
+// The live API does not yet expose password-reset endpoints, so store verified resets per browser.
+export async function saveApiPasswordReset(email: string, newPassword: string): Promise<boolean> {
+  try {
+    const hash = await hashPassword(email, newPassword)
+    localStorage.setItem(resetKey(email), hash)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function clearApiPasswordReset(email: string) {
+  try {
+    localStorage.removeItem(resetKey(email))
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function hasApiPasswordReset(email: string): boolean {
+  try {
+    return localStorage.getItem(resetKey(email)) !== null
+  } catch {
+    return false
+  }
+}
+
+export async function verifyApiPasswordReset(email: string, password: string): Promise<ApiProfile | null> {
+  try {
+    const saved = localStorage.getItem(resetKey(email))
+    if (!saved) return null
+    const hash = await hashPassword(email, password)
+    if (hash !== saved) return null
+    const normalized = normalizeEmail(email)
+    return readApiProfileCache(normalized) ?? {
+      id: `local-${normalized}`,
+      name: normalized.split('@')[0] || normalized,
+      email: normalized,
+      studentNumber: '',
+    }
+  } catch {
+    return null
+  }
+}
+
 function readToken() {
   try {
     return sessionStorage.getItem(tokenKey) ?? ''
@@ -52,18 +151,53 @@ function readToken() {
   }
 }
 
+function readLocalSession(): ApiProfile | null {
+  try {
+    const raw = sessionStorage.getItem(localSessionKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<ApiProfile>
+    if (!parsed || typeof parsed.email !== 'string') return null
+    return {
+      id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `local-${normalizeEmail(parsed.email)}`,
+      name: typeof parsed.name === 'string' && parsed.name ? parsed.name : parsed.email,
+      email: normalizeEmail(parsed.email),
+      studentNumber: typeof parsed.studentNumber === 'string' ? parsed.studentNumber : '',
+    }
+  } catch {
+    return null
+  }
+}
+
 let token = apiEnabled ? readToken() : ''
-export const apiProfile = shallowRef<(ApiProfile & { college?: College }) | null>(null)
+const initialLocalProfile = apiEnabled && !token ? readLocalSession() : null
+export const apiProfile = shallowRef<(ApiProfile & { college?: College }) | null>(
+  initialLocalProfile ? { ...initialLocalProfile, college: readApiCollege(initialLocalProfile.email) } : null,
+)
 export const sessionStatus = ref<'idle' | 'loading' | 'ready' | 'error'>(token ? 'idle' : 'ready')
 let restoration: Promise<void> | undefined
 
 export function setApiSession(newToken: string, profile: ApiProfile | null) {
   token = newToken
+  if (profile) saveApiProfileCache(profile)
   apiProfile.value = profile && { ...profile, college: readApiCollege(profile.email) }
   sessionStatus.value = 'ready'
   try {
+    sessionStorage.removeItem(localSessionKey)
     if (newToken) sessionStorage.setItem(tokenKey, newToken)
     else sessionStorage.removeItem(tokenKey)
+  } catch {
+    // The active session still works if browser storage is unavailable.
+  }
+}
+
+export function setLocalApiSession(profile: ApiProfile) {
+  token = ''
+  saveApiProfileCache(profile)
+  apiProfile.value = { ...profile, college: readApiCollege(profile.email) }
+  sessionStatus.value = 'ready'
+  try {
+    sessionStorage.removeItem(tokenKey)
+    sessionStorage.setItem(localSessionKey, JSON.stringify(profile))
   } catch {
     // The active session still works if browser storage is unavailable.
   }

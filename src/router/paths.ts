@@ -22,6 +22,6 @@ export function pathFor(page: Page, role: DemoRole): string {
 export function safeRedirect(value: unknown, fallback = '/'): string {
   const v = Array.isArray(value) ? value[0] : value
   if (typeof v !== 'string' || !v.startsWith('/') || v.startsWith('//')) return fallback
-  if (/^\/(login|register|admin\/login)(\?|$)/.test(v)) return fallback
+  if (/^\/(login|register|forgot-password|admin\/login)(\?|$)/.test(v)) return fallback
   return v
 }

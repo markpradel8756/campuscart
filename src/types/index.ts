@@ -21,7 +21,7 @@ export type Page =
   | 'reports'
 
 /** Every screen that has its own URL. */
-export type RoutePage = Page | 'product' | 'login' | 'register' | 'admin-login' | 'not-found'
+export type RoutePage = Page | 'product' | 'login' | 'register' | 'forgot-password' | 'admin-login' | 'not-found'
 
 export interface Product {
   id: number

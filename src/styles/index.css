@@ -952,8 +952,37 @@ a { color: inherit; }
 .auth-card { padding: 28px 26px 24px; border-radius: 18px; box-shadow: var(--shadow); }
 .auth-card h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.15; margin: 6px 0; }
 .auth-back { text-align: center; margin-top: 16px; }
+.auth-steps {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  list-style: none; padding: 0; margin: 16px 0 18px;
+}
+.auth-steps li {
+  display: flex; align-items: center; gap: 6px; padding: 7px 9px;
+  border-radius: 9px; border: 1px solid var(--line); background: var(--canvas);
+  font-size: 11.5px; font-weight: 600; color: var(--muted);
+}
+.auth-steps li span {
+  width: 18px; height: 18px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; font-size: 10.5px; font-weight: 700;
+  background: #fff; border: 1px solid var(--line); color: var(--muted);
+}
+.auth-steps li.active { border-color: #cfe1d2; background: var(--sage); color: var(--ink); }
+.auth-steps li.active span { background: var(--green); border-color: var(--green); color: #fff; }
+.auth-steps li.done { border-color: #cfe1d2; background: #fff; color: var(--green); }
+.auth-steps li.done span { background: var(--green); border-color: var(--green); color: #fff; }
+.verify-code-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border-radius: 10px; border: 1px solid #cfe1d2; background: var(--sage);
+}
+.verify-code-box small { display: block; font-size: 11.5px; color: var(--ink-2); }
+.verify-code-box strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 20px; letter-spacing: 0.16em; color: var(--green);
+}
+.forgot-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 @media (max-width: 640px) {
   .auth-card { padding: 22px 18px 20px; }
   .auth-card h1 { font-size: 22px; }
+  .auth-steps li { justify-content: center; padding: 7px 6px; font-size: 11px; }
 }
 a.btn, a.subbar-admin, a.link-btn { text-decoration: none; }

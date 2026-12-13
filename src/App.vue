@@ -34,7 +34,7 @@ onMounted(() => {
 async function retrySession() {
   await restoreApiSession()
   const route = router.currentRoute.value
-  if (store.isSignedIn.value && ['login', 'register'].includes(route.meta.page)) {
+  if (store.isSignedIn.value && ['login', 'register', 'forgot-password'].includes(route.meta.page)) {
     await router.replace(safeRedirect(route.query.redirect))
   }
 }

@@ -56,6 +56,7 @@ const routes: RouteRecordRaw[] = [
   },
   { path: '/login', name: 'login', component: AuthView, props: { mode: 'login' }, meta: { page: 'login', title: 'Sign in', access: 'guest', layout: 'content' } },
   { path: '/register', name: 'register', component: AuthView, props: { mode: 'register' }, meta: { page: 'register', title: 'Create an account', access: 'guest', layout: 'content' } },
+  { path: '/forgot-password', name: 'forgot-password', component: AuthView, props: { mode: 'forgot' }, meta: { page: 'forgot-password', title: 'Reset password', access: 'guest', layout: 'content' } },
   { path: '/admin/login', name: 'admin-login', component: AuthView, props: { mode: 'admin' }, meta: { page: 'admin-login', title: 'Demo admin access', access: 'guest', layout: 'content' } },
   { path: '/sell', name: 'sell', component: SellView, meta: { page: 'sell', title: 'Become a seller', access: 'public', layout: 'content' } },
 
@@ -107,7 +108,7 @@ router.beforeEach(async (to): Promise<RouteLocationRaw | true> => {
   const { access } = to.meta
   const toLogin = { name: 'login', query: { redirect: to.fullPath } }
   if (store.apiEnabled) {
-    if (to.meta.area || !['marketplace', 'product', 'login', 'register', 'profile', 'not-found'].includes(to.meta.page)) {
+    if (to.meta.area || !['marketplace', 'product', 'login', 'register', 'forgot-password', 'profile', 'not-found'].includes(to.meta.page)) {
       store.showToast('This feature is currently available in demo mode only.')
       return { name: 'marketplace' }
     }
@@ -137,7 +138,7 @@ router.afterEach((to, from) => {
   const store = useMarketplace()
   store.mobileMenuOpen.value = false
   // Leaving the sign-in pages without signing in abandons the guest's pending action.
-  if (!['login', 'register'].includes(to.meta.page)) store.pendingIntent.value = null
+  if (!['login', 'register', 'forgot-password'].includes(to.meta.page)) store.pendingIntent.value = null
   if (from.matched.length && to.fullPath !== from.fullPath) store.closeModal()
   const product = to.meta.page === 'product' ? store.products.value.find((p) => p.id === Number(to.params.id)) : undefined
   const title = product?.name ?? to.meta.title

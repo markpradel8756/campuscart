@@ -239,9 +239,9 @@ function setSellerMode(on: boolean) {
 }
 
 /** Link to a sign-in page that brings the visitor back here afterwards. */
-function authLocation(name: 'login' | 'register' | 'admin-login') {
+function authLocation(name: 'login' | 'register' | 'forgot-password' | 'admin-login') {
   const here = route.value
-  const keep = here && here.path !== '/' && !['login', 'register', 'admin-login'].includes(here.meta.page)
+  const keep = here && here.path !== '/' && !['login', 'register', 'forgot-password', 'admin-login'].includes(here.meta.page)
   const redirect = keep ? here.fullPath : here?.query.redirect
   return { name, query: typeof redirect === 'string' ? { redirect } : {} }
 }
@@ -328,6 +328,22 @@ function register(data: Registration, redirect?: unknown): string | null {
   db.userData[id] = createUserData()
   db.session = { kind: 'user', accountId: id }
   void finishAuth('Demo account created. No verification email was sent.', redirect)
+  return null
+}
+
+function canResetPassword(email: string): string | null {
+  const e = normalizeEmail(email)
+  if (e === ADMIN_DEMO.email || e.endsWith('@campuscart.demo')) return 'Admin password cannot be reset here.'
+  const exists = db.accounts.some((a) => a.email.toLowerCase() === e)
+  if (!exists) return 'No account was found with that email address.'
+  return null
+}
+
+function resetPassword(email: string, newPassword: string): string | null {
+  const e = normalizeEmail(email)
+  const account = db.accounts.find((a) => a.email.toLowerCase() === e)
+  if (!account) return 'No account was found with that email address.'
+  account.password = newPassword
   return null
 }
 
@@ -573,7 +589,7 @@ export function useMarketplace() {
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     // actions
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
-    login, register, adminLogin, logout, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
+    login, register, canResetPassword, resetPassword, adminLogin, logout, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, openModal, closeModal, submitApplication,
     decideApplication, saveProduct, addReport, setReportStatus, sendMessage, markAllRead, resetDemo,
   }
