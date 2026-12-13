@@ -4,15 +4,18 @@ import ModeSwitch from './ModeSwitch.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
-const { isAdmin, isApprovedSeller, currentAccount } = store
+const { role, isAdmin, isApprovedSeller, currentAccount } = store
 </script>
 
 <template>
   <div class="subbar-right">
     <template v-if="isAdmin">
-      <button type="button" class="subbar-link" @click="store.navigate('dashboard')">
+      <RouterLink v-if="role !== 'Admin'" to="/admin" class="subbar-link">
         <AppIcon name="shield" :size="14" /><span>Admin dashboard</span>
-      </button>
+      </RouterLink>
+      <RouterLink v-else to="/" class="subbar-link">
+        <AppIcon name="home" :size="14" /><span>Back to marketplace</span>
+      </RouterLink>
     </template>
     <template v-else>
       <ModeSwitch v-if="isApprovedSeller" />

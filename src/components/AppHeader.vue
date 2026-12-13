@@ -88,9 +88,9 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
         <RouterLink v-if="isGuest" :to="store.authLocation('login')" class="btn btn-primary btn-sm signin-btn" aria-label="Sign in">
           <AppIcon name="user" :size="15" /><span>Sign in</span>
         </RouterLink>
-        <button v-else-if="isAdmin" type="button" class="avatar header-avatar admin-avatar" aria-label="Admin dashboard" @click="store.navigate('dashboard')">
+        <RouterLink v-else-if="isAdmin" to="/admin" class="avatar header-avatar admin-avatar" aria-label="Admin dashboard">
           <AppIcon name="shield" :size="16" />
-        </button>
+        </RouterLink>
         <button v-else type="button" class="avatar header-avatar" aria-label="Profile and settings" @click="store.navigate('profile')">
           {{ initials }}
         </button>

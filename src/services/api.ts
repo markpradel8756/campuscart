@@ -3,6 +3,14 @@ import type { Product } from '../types'
 const baseUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
 export const apiEnabled = baseUrl !== ''
 
+const configuredAdminEmails = new Set(
+  (import.meta.env.VITE_ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
+)
+export const isConfiguredAdmin = (email: string) => configuredAdminEmails.has(email.trim().toLowerCase())
+
 const slowDelay = 5_000
 const timeout = 90_000
 
@@ -191,12 +199,18 @@ export const api = {
     }
     const name = [string(user?.firstName), string(user?.lastName)].filter(Boolean).join(' ')
     const roleStr = string(user?.role).toUpperCase()
+    const roles = Array.isArray(user?.roles) ? user.roles.map((r) => string(r).toUpperCase()) : []
     return {
       id: String(id),
       email,
       name: name || string(user?.name) || email,
       studentNumber: string(user?.studentNumber),
-      isAdmin: roleStr === 'ADMIN',
+      isAdmin:
+        roleStr === 'ADMIN' ||
+        roleStr === 'SUPER_ADMIN' ||
+        roles.includes('ADMIN') ||
+        user?.isAdmin === true ||
+        isConfiguredAdmin(email),
     }
   },
   async sendPasswordResetCode(email: string, options?: RequestFeedback): Promise<{ challengeToken: string; expiresInMinutes: number }> {

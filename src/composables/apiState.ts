@@ -1,5 +1,5 @@
 import { ref, shallowRef } from 'vue'
-import { api, ApiError, apiEnabled } from '../services/api'
+import { api, ApiError, apiEnabled, isConfiguredAdmin } from '../services/api'
 import type { ApiProfile } from '../services/api'
 import type { Product } from '../types'
 import { isCollege, type College } from '../data/colleges'
@@ -72,6 +72,7 @@ function readApiProfileCache(email: string): ApiProfile | null {
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : parsed.email,
       email: normalizeEmail(parsed.email),
       studentNumber: typeof parsed.studentNumber === 'string' ? parsed.studentNumber : '',
+      isAdmin: parsed.isAdmin === true || isConfiguredAdmin(parsed.email),
     }
   } catch {
     return null
@@ -132,11 +133,14 @@ export async function verifyApiPasswordReset(email: string, password: string): P
     const hash = await hashPassword(email, password)
     if (hash !== saved) return null
     const normalized = normalizeEmail(email)
-    return readApiProfileCache(normalized) ?? {
+    const cached = readApiProfileCache(normalized)
+    if (cached) return { ...cached, isAdmin: cached.isAdmin || isConfiguredAdmin(normalized) }
+    return {
       id: `local-${normalized}`,
       name: normalized.split('@')[0] || normalized,
       email: normalized,
       studentNumber: '',
+      isAdmin: isConfiguredAdmin(normalized),
     }
   } catch {
     return null
@@ -162,6 +166,7 @@ function readLocalSession(): ApiProfile | null {
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : parsed.email,
       email: normalizeEmail(parsed.email),
       studentNumber: typeof parsed.studentNumber === 'string' ? parsed.studentNumber : '',
+      isAdmin: parsed.isAdmin === true || isConfiguredAdmin(parsed.email),
     }
   } catch {
     return null
@@ -178,8 +183,9 @@ let restoration: Promise<void> | undefined
 
 export function setApiSession(newToken: string, profile: ApiProfile | null) {
   token = newToken
-  if (profile) saveApiProfileCache(profile)
-  apiProfile.value = profile && { ...profile, college: readApiCollege(profile.email) }
+  const resolved = profile ? { ...profile, isAdmin: profile.isAdmin || isConfiguredAdmin(profile.email) } : null
+  if (resolved) saveApiProfileCache(resolved)
+  apiProfile.value = resolved && { ...resolved, college: readApiCollege(resolved.email) }
   sessionStatus.value = 'ready'
   try {
     sessionStorage.removeItem(localSessionKey)
@@ -192,12 +198,13 @@ export function setApiSession(newToken: string, profile: ApiProfile | null) {
 
 export function setLocalApiSession(profile: ApiProfile) {
   token = ''
-  saveApiProfileCache(profile)
-  apiProfile.value = { ...profile, college: readApiCollege(profile.email) }
+  const resolved = { ...profile, isAdmin: profile.isAdmin || isConfiguredAdmin(profile.email) }
+  saveApiProfileCache(resolved)
+  apiProfile.value = { ...resolved, college: readApiCollege(resolved.email) }
   sessionStatus.value = 'ready'
   try {
     sessionStorage.removeItem(tokenKey)
-    sessionStorage.setItem(localSessionKey, JSON.stringify(profile))
+    sessionStorage.setItem(localSessionKey, JSON.stringify(resolved))
   } catch {
     // The active session still works if browser storage is unavailable.
   }
