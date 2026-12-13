@@ -46,6 +46,8 @@ const errors = ref<Record<string, string>>({})
 const formError = ref('')
 const submitting = ref(false)
 const slow = ref(false)
+const showLoginPassword = ref(false)
+const showRegisterPassword = ref(false)
 const liveNames = reactive({ firstName: '', lastName: '' })
 let activeRequest: AbortController | undefined
 onBeforeUnmount(() => activeRequest?.abort())
@@ -76,6 +78,8 @@ watch(
     formError.value = ''
     login.password = ''
     reg.password = ''
+    showLoginPassword.value = false
+    showRegisterPassword.value = false
   },
 )
 
@@ -181,11 +185,33 @@ function forgot() {
         <input v-model="login.email" class="input" type="email" placeholder="you@university.edu.ph" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
         <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
       </label>
-      <label class="field">
-        <span>Password</span>
-        <input v-model="login.password" class="input" type="password" :minlength="store.apiEnabled ? undefined : 6" required autocomplete="current-password" :aria-invalid="!!errors.password" :disabled="submitting" />
+      <div class="field">
+        <label class="field-label" for="login-password">Password</label>
+        <div class="password-input">
+          <input
+            id="login-password"
+            v-model="login.password"
+            class="input"
+            :type="showLoginPassword ? 'text' : 'password'"
+            :minlength="store.apiEnabled ? undefined : 6"
+            required
+            autocomplete="current-password"
+            :aria-invalid="!!errors.password"
+            :disabled="submitting"
+          />
+          <button
+            type="button"
+            class="password-toggle"
+            :aria-label="showLoginPassword ? 'Hide password' : 'Show password'"
+            :aria-pressed="showLoginPassword"
+            :disabled="submitting"
+            @click="showLoginPassword = !showLoginPassword"
+          >
+            <AppIcon :name="showLoginPassword ? 'eye-off' : 'eye'" :size="17" />
+          </button>
+        </div>
         <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
-      </label>
+      </div>
       <button v-if="!store.apiEnabled" type="button" class="link-btn" style="align-self: flex-end" @click="forgot">Forgot password?</button>
       <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Signing in…' : store.apiEnabled ? 'Sign in' : 'Sign in to demo' }}</button>
       <p v-if="slow" class="notice" role="status">CampusCart may still be starting up. Keep this page open while we wait.</p>
@@ -264,12 +290,32 @@ function forgot() {
           <input v-model="reg.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" />
           <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
         </label>
-        <label class="field span-2">
-          <span>Password</span>
-          <input v-model="reg.password" class="input" type="password" :minlength="store.apiEnabled ? undefined : 6" required autocomplete="new-password" :aria-invalid="!!errors.password" />
+        <div class="field span-2">
+          <label class="field-label" for="register-password">Password</label>
+          <div class="password-input">
+            <input
+              id="register-password"
+              v-model="reg.password"
+              class="input"
+              :type="showRegisterPassword ? 'text' : 'password'"
+              :minlength="store.apiEnabled ? undefined : 6"
+              required
+              autocomplete="new-password"
+              :aria-invalid="!!errors.password"
+            />
+            <button
+              type="button"
+              class="password-toggle"
+              :aria-label="showRegisterPassword ? 'Hide password' : 'Show password'"
+              :aria-pressed="showRegisterPassword"
+              @click="showRegisterPassword = !showRegisterPassword"
+            >
+              <AppIcon :name="showRegisterPassword ? 'eye-off' : 'eye'" :size="17" />
+            </button>
+          </div>
           <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
           <span v-if="!store.apiEnabled" class="field-hint">At least 6 characters. Demo only: stored in this browser, never sent anywhere.</span>
-        </label>
+        </div>
       </fieldset>
       <p v-if="!store.apiEnabled" class="notice" style="margin-top: 16px"><AppIcon name="info" :size="15" />No real authentication, verification, or emails. Please use mock details. New accounts are buyers; admin access isn’t available through sign-up.</p>
       <p v-if="slow" class="notice" role="status">CampusCart may still be starting up. Keep this page open while we wait.</p>
