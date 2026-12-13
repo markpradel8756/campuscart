@@ -2,6 +2,7 @@ import { ref, shallowRef } from 'vue'
 import { api, ApiError, apiEnabled } from '../services/api'
 import type { ApiProfile } from '../services/api'
 import type { Product } from '../types'
+import { isCollege, type College } from '../data/colleges'
 
 export const apiProducts = shallowRef<Product[]>([])
 export const catalogStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -23,6 +24,26 @@ export async function loadCatalog() {
 }
 
 const tokenKey = 'campuscart-api-token'
+const collegeKey = (email: string) => `campuscart-api-college:${email.trim().toLowerCase()}`
+
+// The live registration API has no college field, so keep the selection with this browser's account data.
+export function saveApiCollege(email: string, college: College) {
+  try {
+    localStorage.setItem(collegeKey(email), college)
+  } catch {
+    // Registration still works when browser storage is unavailable.
+  }
+}
+
+function readApiCollege(email: string): College | undefined {
+  try {
+    const college = localStorage.getItem(collegeKey(email))
+    return isCollege(college) ? college : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function readToken() {
   try {
     return sessionStorage.getItem(tokenKey) ?? ''
@@ -32,13 +53,13 @@ function readToken() {
 }
 
 let token = apiEnabled ? readToken() : ''
-export const apiProfile = shallowRef<ApiProfile | null>(null)
+export const apiProfile = shallowRef<(ApiProfile & { college?: College }) | null>(null)
 export const sessionStatus = ref<'idle' | 'loading' | 'ready' | 'error'>(token ? 'idle' : 'ready')
 let restoration: Promise<void> | undefined
 
 export function setApiSession(newToken: string, profile: ApiProfile | null) {
   token = newToken
-  apiProfile.value = profile
+  apiProfile.value = profile && { ...profile, college: readApiCollege(profile.email) }
   sessionStatus.value = 'ready'
   try {
     if (newToken) sessionStorage.setItem(tokenKey, newToken)

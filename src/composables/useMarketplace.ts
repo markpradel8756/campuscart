@@ -18,6 +18,7 @@ import type {
   VendorApplication,
 } from '../types'
 import { ADMIN_DEMO, SAMPLE_PRODUCT_IMAGE, createUserData } from '../data/demoData'
+import type { College } from '../data/colleges'
 import { clearState, createSeedState, loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
 import { apiEnabled } from '../services/api'
@@ -306,6 +307,7 @@ function login(email: string, password: string, redirect?: unknown): string | nu
 interface Registration {
   name: string
   studentNumber: string
+  college: College
   department: string
   campus: string
   email: string
@@ -320,7 +322,7 @@ function register(data: Registration, redirect?: unknown): string | null {
   // Public registration always creates a buyer. Selling requires an approved application.
   db.accounts.push({
     id, name: data.name.trim(), email: e, password: data.password, studentNumber: data.studentNumber.trim(),
-    department: data.department, campus: data.campus, notificationsOn: true, sellerStatus: 'none',
+    college: data.college, department: data.department, campus: data.campus, notificationsOn: true, sellerStatus: 'none',
     storeName: '', storeType: 'Student-owned store', storePayments: 'Cash on pickup',
   })
   db.userData[id] = createUserData()

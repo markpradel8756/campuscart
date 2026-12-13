@@ -4,8 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
 import { ADMIN_DEMO, CAMPUSES, DEMO_BUYER_PASSWORD, DEPARTMENTS } from '../data/demoData'
+import { COLLEGES, isCollege } from '../data/colleges'
 import { api, ApiError } from '../services/api'
-import { setApiSession } from '../composables/apiState'
+import { saveApiCollege, setApiSession } from '../composables/apiState'
 import { safeRedirect } from '../router/paths'
 
 /** Sign-in, registration and demo admin access, each at its own URL (/login, /register, /admin/login). */
@@ -37,7 +38,7 @@ function focusFirst() {
 }
 onMounted(focusFirst)
 
-const blank = () => ({ name: '', studentNumber: '', department: DEPARTMENTS[0] as string, campus: CAMPUSES[0] as string, email: '', password: '' })
+const blank = () => ({ name: '', studentNumber: '', college: '', department: DEPARTMENTS[0] as string, campus: CAMPUSES[0] as string, email: '', password: '' })
 const login = reactive({ email: '', password: '' })
 const reg = reactive(blank())
 const admin = reactive({ email: ADMIN_DEMO.email, password: ADMIN_DEMO.password })
@@ -121,34 +122,38 @@ async function submitLogin() {
 async function submitRegister() {
   if (submitting.value) return
   const e: Record<string, string> = {}
+  const college = isCollege(reg.college) ? reg.college : undefined
   if (store.apiEnabled) {
     if (!liveNames.firstName.trim()) e.firstName = 'First name is required.'
     if (!liveNames.lastName.trim()) e.lastName = 'Last name is required.'
   } else if (!reg.name.trim()) e.name = 'Full name is required.'
-  if (!reg.studentNumber.trim()) e.studentNumber = 'Student number is required.'
+  if (!reg.studentNumber.trim()) e.studentNumber = 'Student ID is required.'
+  if (!college) e.college = 'Select your college.'
   if (!EMAIL_PATTERN.test(reg.email.trim())) e.email = 'Enter a valid email address.'
   if (!reg.password) e.password = 'Enter a password.'
   else if (!store.apiEnabled && reg.password.length < 6) e.password = 'Password must be at least 6 characters.'
   errors.value = e
   formError.value = ''
-  if (Object.keys(e).length) return
+  if (!college || Object.keys(e).length) return
   if (store.apiEnabled) {
     await submitToApi(async (options) => {
+      const email = reg.email.trim().toLowerCase()
       await api.register({
         firstName: liveNames.firstName.trim(),
         lastName: liveNames.lastName.trim(),
         studentNumber: reg.studentNumber.trim(),
-        email: reg.email.trim().toLowerCase(),
+        email,
         password: reg.password,
       }, options)
       if (options.signal.aborted) return
+      saveApiCollege(email, college)
       reg.password = ''
       store.showToast('Account created. Sign in to continue.')
       switchTo('login')
     })
     return
   }
-  formError.value = store.register({ ...reg }, redirect.value) ?? ''
+  formError.value = store.register({ ...reg, college }, redirect.value) ?? ''
   if (!formError.value) Object.assign(reg, blank())
 }
 
@@ -222,10 +227,26 @@ function forgot() {
           <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
         </label>
         <label class="field">
-          <span>Student number</span>
-          <input v-model="reg.studentNumber" class="input" type="text" placeholder="2024-00000" required :aria-invalid="!!errors.studentNumber" />
+          <span>Student ID</span>
+          <input v-model="reg.studentNumber" class="input" type="text" placeholder="XXX-XXXXX" required :aria-invalid="!!errors.studentNumber" />
           <span v-if="errors.studentNumber" class="field-error">{{ errors.studentNumber }}</span>
         </label>
+        <div class="field">
+          <label class="field-label" for="register-college">College</label>
+          <select
+            id="register-college"
+            v-model="reg.college"
+            class="select"
+            name="college"
+            required
+            :aria-invalid="!!errors.college"
+            :aria-describedby="errors.college ? 'register-college-error' : undefined"
+          >
+            <option disabled value="">Select your college</option>
+            <option v-for="college in COLLEGES" :key="college" :value="college">{{ college }}</option>
+          </select>
+          <span v-if="errors.college" id="register-college-error" class="field-error">{{ errors.college }}</span>
+        </div>
         <label v-if="!store.apiEnabled" class="field">
           <span>Department</span>
           <select v-model="reg.department" class="select">
@@ -238,7 +259,7 @@ function forgot() {
             <option v-for="c in CAMPUSES" :key="c">{{ c }}</option>
           </select>
         </label>
-        <label class="field">
+        <label class="field span-2">
           <span>Email (school or personal)</span>
           <input v-model="reg.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" />
           <span v-if="errors.email" class="field-error">{{ errors.email }}</span>

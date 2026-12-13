@@ -20,6 +20,7 @@ import {
   createUserData,
   createVendors,
 } from '../data/demoData'
+import { isCollege } from '../data/colleges'
 
 /*
  * Demo persistence. Only mock data lives here, in this browser's localStorage.
@@ -113,6 +114,7 @@ const parseAccount = (v: unknown): Account | null =>
   isObj(v) && isStr(v.id) && isStr(v.name) && isStr(v.email) && isStr(v.password)
     ? {
         id: v.id, name: v.name, email: v.email, password: v.password, studentNumber: str(v.studentNumber), department: str(v.department, 'College of Engineering'),
+        college: isCollege(v.college) ? v.college : undefined,
         campus: str(v.campus, 'Main Campus'), notificationsOn: v.notificationsOn !== false, sellerStatus: oneOf(v.sellerStatus, SELLER_STATUSES) ? v.sellerStatus : 'none',
         storeName: str(v.storeName), storeType: str(v.storeType, 'Student-owned store'), storePayments: str(v.storePayments, 'Cash on pickup'),
       }

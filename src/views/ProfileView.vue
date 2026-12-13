@@ -63,7 +63,8 @@ function save() {
       <span class="avatar" aria-hidden="true">{{ initialsOf(currentAccount.name) }}</span>
       <h2>{{ currentAccount.name }}</h2>
       <p v-if="currentAccount.name !== currentAccount.email">{{ currentAccount.email }}</p>
-      <p v-if="currentAccount.studentNumber">Student number {{ currentAccount.studentNumber }}</p>
+      <p v-if="currentAccount.studentNumber">Student ID {{ currentAccount.studentNumber }}</p>
+      <p v-if="currentAccount.college">College {{ currentAccount.college }}</p>
       <button type="button" class="btn btn-secondary" @click="store.logout()">
         <AppIcon name="logout" :size="15" /> Sign out
       </button>
@@ -86,6 +87,7 @@ function save() {
         <span class="badge"><AppIcon name="shield" :size="11" />{{ isStore ? 'Approved vendor' : 'Verified student · Demo' }}</span>
         <div class="profile-facts">
           <div v-if="currentAccount.studentNumber"><AppIcon name="tag" :size="15" />{{ currentAccount.studentNumber }}</div>
+          <div v-if="currentAccount.college"><AppIcon name="book" :size="15" />College {{ currentAccount.college }}</div>
           <div><AppIcon name="book" :size="15" />{{ currentAccount.department }}</div>
           <div><AppIcon name="map-pin" :size="15" />{{ currentAccount.campus }}</div>
           <div v-if="isStore"><AppIcon name="box" :size="15" />{{ myProducts.length }} listing{{ myProducts.length === 1 ? '' : 's' }}</div>
@@ -115,7 +117,7 @@ function save() {
             <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
           </label>
           <label class="field">
-            <span>Student number</span>
+            <span>Student ID</span>
             <input class="input" type="text" :value="currentAccount.studentNumber || 'Not provided'" readonly />
           </label>
           <label class="field">

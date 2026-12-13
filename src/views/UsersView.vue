@@ -39,7 +39,7 @@ const shortDept = (d: string) => d.replace(/^College of /, '')
         <thead>
           <tr>
             <th scope="col">Student</th>
-            <th scope="col">Student number</th>
+            <th scope="col">Student ID</th>
             <th scope="col">Department · Campus</th>
             <th scope="col">Role</th>
             <th scope="col" class="th-right">Status</th>
@@ -56,7 +56,7 @@ const shortDept = (d: string) => d.replace(/^College of /, '')
                 </div>
               </div>
             </td>
-            <td data-label="Student number">{{ u.studentNumber || '—' }}</td>
+            <td data-label="Student ID">{{ u.studentNumber || '—' }}</td>
             <td data-label="Department · Campus">{{ shortDept(u.department) }} · {{ u.campus }}</td>
             <td data-label="Role"><span class="badge" :class="u.sellerStatus === 'approved' ? 'badge-yellow' : 'badge-gray'">{{ roleLabel(u) }}</span></td>
             <td>

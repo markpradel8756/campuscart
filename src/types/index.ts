@@ -1,3 +1,5 @@
+import type { College } from '../data/colleges'
+
 export type DemoRole = 'Buyer' | 'Seller' | 'Admin'
 
 export type Page =
@@ -98,6 +100,7 @@ export interface Account {
   /** Demo only. Stored in plain text in this browser, never sent anywhere. */
   password: string
   studentNumber: string
+  college?: College
   department: string
   campus: string
   notificationsOn: boolean
@@ -147,3 +150,4 @@ export type PendingIntent =
   | { type: 'buy-now'; productId: number; qty: number }
   | { type: 'save'; productId: number }
   | { type: 'report'; productId: number }
+
