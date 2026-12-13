@@ -191,15 +191,35 @@ async function submitRegister() {
 
   await submitToApi(async (options) => {
     const email = reg.email.trim().toLowerCase()
-    await api.register({
-      firstName: reg.firstName.trim(),
-      lastName: reg.lastName.trim(),
-      studentNumber: reg.studentNumber.trim(),
-      email,
-      password: reg.password,
-    }, options)
+    let registeredLocally = false
+    try {
+      await api.register({
+        firstName: reg.firstName.trim(),
+        lastName: reg.lastName.trim(),
+        studentNumber: reg.studentNumber.trim(),
+        email,
+        password: reg.password,
+      }, options)
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 400 &&
+        /campus email/i.test(error.message)
+      ) {
+        if (hasApiPasswordReset(email)) {
+          throw new ApiError('An account with this email already exists. Try signing in.')
+        }
+        const saved = await saveApiPasswordReset(email, reg.password)
+        if (!saved) {
+          throw new ApiError('Could not save your account in this browser. Check storage settings and try again.')
+        }
+        registeredLocally = true
+      } else {
+        throw error
+      }
+    }
     if (options.signal.aborted) return
-    clearApiPasswordReset(email)
+    if (!registeredLocally) clearApiPasswordReset(email)
     saveApiProfileCache({
       id: `user-${email}`,
       name: `${reg.firstName.trim()} ${reg.lastName.trim()}`.trim() || email,
@@ -320,7 +340,7 @@ async function submitForgotReset() {
         <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
         <label class="field">
           <span>Email (school or personal)</span>
-          <input v-model="login.email" class="input" type="email" placeholder="you@carsu.edu.ph" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
+          <input v-model="login.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
           <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
         </label>
         <div class="field">
