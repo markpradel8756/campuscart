@@ -3,7 +3,7 @@ import { computed, onMounted } from 'vue'
 import type { Product } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { money } from '../data/constants'
+import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
 
 const store = useMarketplace()
 const { role, storeName } = store
@@ -54,8 +54,7 @@ async function remove(p: Product) {
           <tr v-for="p in products" :key="p.id">
             <td>
               <div class="table-product">
-                <img v-if="p.image" :src="p.image" :alt="p.name" />
-                <span v-else class="vendor-logo" style="width: 44px; height: 44px"><AppIcon name="box" :size="18" /></span>
+                <img :src="p.image || IMAGE_FALLBACK" :alt="p.name" @error="onImageError" />
                 <div>
                   <strong>{{ p.name }}</strong>
                   <small>{{ p.category }} · {{ p.condition }}</small>

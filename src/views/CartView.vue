@@ -2,7 +2,7 @@
 import AppIcon from '../components/AppIcon.vue'
 import QuantityStepper from '../components/QuantityStepper.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { money } from '../data/constants'
+import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
 
 const store = useMarketplace()
 const { cart, cartSubtotal } = store
@@ -20,8 +20,7 @@ const { cart, cartSubtotal } = store
       <div v-if="cart.length" class="two-col">
         <section class="panel panel-pad" aria-label="Cart items">
           <div v-for="item in cart" :key="item.product.id" class="cart-row">
-            <img v-if="item.product.image" :src="item.product.image" :alt="item.product.name" />
-            <span v-else class="vendor-logo" style="width: 64px; height: 64px"><AppIcon name="box" :size="20" /></span>
+            <img :src="item.product.image || IMAGE_FALLBACK" :alt="item.product.name" @error="onImageError" />
             <div class="cart-info">
               <h3>{{ item.product.name }}</h3>
               <span class="store-line"><AppIcon name="bag" :size="12" />{{ item.product.store }}</span>

@@ -4,6 +4,7 @@ import type {
   Account,
   AppNotification,
   CartItem,
+  GCashPaymentDetails,
   ModalName,
   Order,
   OrderStatus,
@@ -41,7 +42,9 @@ import {
   apiStoreReviews,
   apiStores,
   apiUsers,
+  clearRejectedApplication,
   getApiToken,
+  getRejectedApplicationForEmail,
   hasApiToken,
   loadAdminApplications,
   loadAdminData,
@@ -49,8 +52,11 @@ import {
   loadCatalog,
   loadSellerData,
   purgeApiAccountCache,
+  readApiProfileCache,
+  recordRejectedApplication,
   refreshAccountStatus,
   saveApiProfileCache,
+  saveProductImage,
   setApiSession,
 } from './apiState'
 
@@ -146,14 +152,17 @@ function syncApiAccount(profile: typeof apiProfile.value) {
   if (!profile) return
   const email = normalizeEmail(profile.email)
   const numericId = Number(profile.id)
+  const existing = db.accounts.find((a) => a.email.toLowerCase() === email)
+  const rejectedRecord = getRejectedApplicationForEmail(email, existing?.sellerApplicationId)
   const resolvedSellerStatus =
     profile.isSeller || profile.storeName || profile.sellerStatus === 'approved'
       ? 'approved'
-      : profile.sellerStatus && profile.sellerStatus !== 'none'
-        ? profile.sellerStatus
-        : undefined
+      : profile.sellerStatus === 'rejected' || rejectedRecord
+        ? 'rejected'
+        : profile.sellerStatus && profile.sellerStatus !== 'none'
+          ? profile.sellerStatus
+          : undefined
 
-  const existing = db.accounts.find((a) => a.email.toLowerCase() === email)
   let acc: Account
   if (existing) {
     acc = existing
@@ -164,7 +173,7 @@ function syncApiAccount(profile: typeof apiProfile.value) {
     acc.isAdmin = profile.isAdmin === true
     if (resolvedSellerStatus) {
       acc.sellerStatus = resolvedSellerStatus
-    } else if (db.vendors.some((application) => belongsToApplicant(application, existing))) {
+    } else if (existing.sellerStatus !== 'rejected' && db.vendors.some((application) => belongsToApplicant(application, existing))) {
       acc.sellerStatus = 'none'
     }
     if (profile.storeName) acc.storeName = profile.storeName
@@ -298,7 +307,17 @@ const localApplication = computed(() => {
   if (!account) return null
   return [...db.vendors].reverse().find((application) => belongsToApplicant(application, account)) ?? null
 })
-const myApplication = computed(() => apiEnabled ? null : localApplication.value)
+const myApplication = computed(() => {
+  if (!apiEnabled) return localApplication.value
+  const account = currentAccount.value
+  if (!account) return null
+  return [...apiApplications.value].reverse().find((application) => belongsToApplicant(application, account)) ?? null
+})
+const rejectedApplication = computed(() => {
+  const account = currentAccount.value
+  if (!account) return null
+  return getRejectedApplicationForEmail(account.email, account.sellerApplicationId)
+})
 const unsubmittedApplication = computed(() => apiEnabled ? localApplication.value : null)
 const unconfirmedPendingApplication = computed(() => {
   const account = currentAccount.value
@@ -596,22 +615,35 @@ function removeFromCart(productId: number) {
   if (index !== -1) lines.splice(index, 1)
 }
 
-async function placeOrder(payment: string, location: string, time: string) {
+async function placeOrder(payment: string, location: string, time: string, gcash?: GCashPaymentDetails) {
   const acc = currentAccount.value
   if (!acc) return []
 
+  const paymentStatus: 'Paid' | 'Pending' = gcash ? 'Paid' : 'Pending'
   const activeToken = getApiToken()
   if (apiEnabled && activeToken) {
     try {
       const created = await api.checkout(activeToken)
       if (created) {
+        if (gcash && created.apiId) {
+          void api
+            .submitPayment(
+              activeToken,
+              created.apiId,
+              'GCASH',
+              `${gcash.mobileNumber} | ${gcash.accountName} | Ref: ${gcash.referenceNumber}`,
+            )
+            .catch(() => {})
+        }
         created.payment = payment
+        created.paymentStatus = paymentStatus
+        created.gcash = gcash
         created.location = location
         created.time = time
         apiMyOrders.value = [created, ...apiMyOrders.value.filter((o) => o.id !== created.id)]
         userData.value.cart.splice(0)
         void loadBuyerData()
-        void Promise.resolve(replace('/orders')).then(() => openModal('order-success'))
+        void Promise.resolve(replace('/orders')).then(() => openModal('order-success', { order: created }))
         return [created]
       }
     } catch {
@@ -631,6 +663,8 @@ async function placeOrder(payment: string, location: string, time: string) {
     items,
     status: 'Pending',
     payment,
+    paymentStatus,
+    gcash,
     location,
     time,
     buyerId: acc.id,
@@ -639,7 +673,7 @@ async function placeOrder(payment: string, location: string, time: string) {
   db.orders.unshift(...created)
   userData.value.cart.splice(0)
   notify(acc.id, `Your order${created.length > 1 ? 's' : ''} ${created.map((o) => o.id).join(', ')} ${created.length > 1 ? 'were' : 'was'} placed.`, 'orders')
-  void Promise.resolve(replace('/orders')).then(() => openModal('order-success'))
+  void Promise.resolve(replace('/orders')).then(() => openModal('order-success', { order: created[0] }))
   return created
 }
 
@@ -713,12 +747,14 @@ interface ApplicationInput {
   location: string
   permit: string
   description: string
+  image?: string
 }
 
 async function submitApplication(data: ApplicationInput) {
   const acc = currentAccount.value
   if (!acc || isAdmin.value) throw new ApiError('Sign in with an applicant account to submit a seller application.')
 
+  const image = data.image?.trim() || undefined
   if (apiEnabled) {
     const activeToken = getApiToken()
     if (!activeToken) {
@@ -744,11 +780,19 @@ async function submitApplication(data: ApplicationInput) {
       location: data.location,
       category: data.category,
       description: data.description.trim(),
+      image,
     })
   }
 
+  clearRejectedApplication(acc.email)
   acc.sellerStatus = 'pending'
   acc.storeType = data.type
+  if (image) acc.storeImageUrl = image
+  if (apiProfile.value && normalizeEmail(apiProfile.value.email) === normalizeEmail(acc.email)) {
+    const updated = { ...apiProfile.value, isSeller: false, sellerStatus: 'pending' as const }
+    saveApiProfileCache(updated)
+    apiProfile.value = updated
+  }
   notify(acc.id, `Your seller application for “${data.name.trim()}” was submitted for review.`, 'sell')
   flushSave()
   if (currentAccount.value === acc) showToast('Application submitted for review.')
@@ -759,7 +803,9 @@ function cancelApplication() {
   if (!acc || acc.sellerStatus === 'approved') return
   const email = normalizeEmail(acc.email)
   acc.sellerStatus = 'none'
+  acc.sellerApplicationId = undefined
   if (!acc.storeId) acc.storeName = ''
+  clearRejectedApplication(email)
   for (let i = db.vendors.length - 1; i >= 0; i--) {
     const v = db.vendors[i]!
     if (v.status === 'Pending' && (v.accountId === acc.id || (v.email && v.email.toLowerCase() === email))) {
@@ -776,6 +822,7 @@ function cancelApplication() {
 }
 
 async function decideApplication(app: VendorApplication, status: 'Approved' | 'Rejected') {
+  const appEmail = app.email ? normalizeEmail(app.email) : ''
   if (apiEnabled && status === 'Approved') {
     const activeToken = getApiToken()
     if (!isAdmin.value || !activeToken || !app.fromApi) {
@@ -784,6 +831,20 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
     }
     try {
       await api.approveApplication(activeToken, app.id)
+      clearRejectedApplication(appEmail, app.id)
+      const localAcc =
+        (app.accountId ? db.accounts.find((a) => a.id === app.accountId) : undefined) ??
+        (appEmail ? db.accounts.find((a) => a.email.toLowerCase() === appEmail) : undefined) ??
+        null
+      if (localAcc) {
+        localAcc.sellerStatus = 'approved'
+        if (!localAcc.storeName) localAcc.storeName = app.name
+      }
+      if (appEmail) {
+        const cached = readApiProfileCache(appEmail)
+        if (cached) saveApiProfileCache({ ...cached, isSeller: true, sellerStatus: 'approved', storeName: cached.storeName || app.name })
+      }
+      flushSave()
       if (getApiToken() === activeToken) {
         showToast(`${app.name} was approved.`)
         await loadAdminApplications(true)
@@ -793,14 +854,41 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
     }
     return
   }
+
+  if (apiEnabled && status === 'Rejected' && app.fromApi) {
+    const activeToken = getApiToken()
+    if (!isAdmin.value || !activeToken) {
+      showToast('Refresh the server applications list before rejecting.')
+      return
+    }
+    try {
+      await api.rejectApplication(activeToken, app.id)
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not reject application.')
+      return
+    }
+  }
+
+  if (status === 'Rejected') {
+    recordRejectedApplication({ id: app.id, email: appEmail, name: app.name })
+  } else {
+    clearRejectedApplication(appEmail, app.id)
+  }
+
   app.status = status
-  const appEmail = app.email ? normalizeEmail(app.email) : ''
+  if (apiApplications.value.some((item) => item.id === app.id)) {
+    apiApplications.value = apiApplications.value.map((item) =>
+      item.id === app.id ? { ...item, status } : item,
+    )
+  }
+
   const acc =
     (app.accountId ? db.accounts.find((a) => a.id === app.accountId) : undefined) ??
     (appEmail ? db.accounts.find((a) => a.email.toLowerCase() === appEmail) : undefined) ??
     null
+  const nextSellerStatus = status === 'Approved' ? 'approved' : 'rejected'
   if (acc) {
-    acc.sellerStatus = status === 'Approved' ? 'approved' : 'rejected'
+    acc.sellerStatus = nextSellerStatus
     if (status === 'Approved' && !acc.storeName) acc.storeName = app.name
     saveApiProfileCache({
       id: acc.apiId ? String(acc.apiId) : acc.id,
@@ -809,11 +897,30 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
       studentNumber: acc.studentNumber,
       isAdmin: acc.isAdmin === true,
       isSeller: status === 'Approved',
-      sellerStatus: acc.sellerStatus,
+      sellerStatus: nextSellerStatus,
       storeId: acc.storeId,
       storeName: acc.storeName || undefined,
     })
-    notify(acc.id, status === 'Approved' ? `Your store “${app.name}” was approved. Seller tools are unlocked!` : `Your seller application for “${app.name}” wasn’t approved this time.`, 'sell')
+    notify(
+      acc.id,
+      status === 'Approved'
+        ? `Your store “${app.name}” was approved. Seller tools are unlocked!`
+        : `Your seller application for “${app.name}” was rejected. You can update your details and reapply.`,
+      'sell',
+    )
+  } else if (appEmail) {
+    const cached = readApiProfileCache(appEmail)
+    saveApiProfileCache({
+      id: cached?.id ?? (app.accountId?.replace(/^api-/, '') || `local-${appEmail}`),
+      name: cached?.name || app.applicant || appEmail,
+      email: appEmail,
+      studentNumber: cached?.studentNumber ?? '',
+      isAdmin: cached?.isAdmin === true,
+      isSeller: status === 'Approved',
+      sellerStatus: nextSellerStatus,
+      storeId: cached?.storeId,
+      storeName: status === 'Approved' ? cached?.storeName || app.name : cached?.storeName,
+    })
   }
   for (const v of db.vendors) {
     if (v.id === app.id || (appEmail && v.email.toLowerCase() === appEmail)) {
@@ -824,7 +931,7 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
     apiProfile.value = {
       ...apiProfile.value,
       isSeller: status === 'Approved',
-      sellerStatus: status === 'Approved' ? 'approved' : 'rejected',
+      sellerStatus: nextSellerStatus,
       storeName: status === 'Approved' ? apiProfile.value.storeName || app.name : apiProfile.value.storeName,
     }
   }
@@ -833,8 +940,16 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
 }
 
 async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null) {
+  const cleanData = { ...data, image: data.image.trim() }
   if (editing) {
-    Object.assign(editing, data)
+    Object.assign(editing, cleanData)
+    saveProductImage(editing.id, cleanData.image)
+    if (apiProducts.value.some((p) => p.id === editing.id)) {
+      apiProducts.value = apiProducts.value.map((p) => (p.id === editing.id ? { ...p, ...cleanData } : p))
+    }
+    if (apiMyProducts.value.some((p) => p.id === editing.id)) {
+      apiMyProducts.value = apiMyProducts.value.map((p) => (p.id === editing.id ? { ...p, ...cleanData } : p))
+    }
     showToast('Your listing has been updated.')
     return
   }
@@ -842,17 +957,23 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
   const activeToken = getApiToken()
   if (apiEnabled && activeToken) {
     try {
-      const catId = data.categoryId ?? apiCategories.value.find((c) => c.name === data.category)?.id ?? apiCategories.value[0]?.id ?? 1
+      const catId = cleanData.categoryId ?? apiCategories.value.find((c) => c.name === cleanData.category)?.id ?? apiCategories.value[0]?.id ?? 1
       const created = await api.createProduct(activeToken, {
-        name: data.name,
-        description: data.description || `${data.condition ? `${data.condition} · ` : ''}${data.name}`,
-        price: data.price,
-        stock: data.stock,
+        name: cleanData.name,
+        description: cleanData.description || `${cleanData.condition ? `${cleanData.condition} · ` : ''}${cleanData.name}`,
+        price: cleanData.price,
+        stock: cleanData.stock,
         categoryId: catId,
       })
       if (created) {
-        apiProducts.value = [created, ...apiProducts.value.filter((p) => p.id !== created.id)]
-        apiMyProducts.value = [created, ...apiMyProducts.value.filter((p) => p.id !== created.id)]
+        const withImage: Product = {
+          ...created,
+          condition: created.condition || cleanData.condition,
+          image: cleanData.image || created.image,
+        }
+        saveProductImage(withImage.id, withImage.image)
+        apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
+        apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
         showToast('Your listing is now live on CampusCart.')
         return
       }
@@ -862,7 +983,9 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
     }
   }
 
-  db.products.unshift({ ...data, id: nextId(products.value.map((p) => p.id)), store: storeName.value, rating: '' })
+  const newId = nextId(products.value.map((p) => p.id))
+  saveProductImage(newId, cleanData.image)
+  db.products.unshift({ ...cleanData, id: newId, store: storeName.value, rating: '' })
   showToast('Your listing is now live on CampusCart.')
 }
 
@@ -945,7 +1068,7 @@ export function useMarketplace() {
     adminApplicationsStatus, adminApplicationsError, hasApiToken,
     products, cart, orders, reports, vendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
-    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication, unsubmittedApplication, unconfirmedPendingApplication,
+    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication, rejectedApplication, unsubmittedApplication, unconfirmedPendingApplication,
     hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,

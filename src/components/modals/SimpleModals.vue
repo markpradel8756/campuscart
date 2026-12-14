@@ -58,10 +58,22 @@ function viewOrders() {
   <BaseModal :open="modal.name === 'order-success'" title="You’re all set!" center @close="store.closeModal()">
     <template #header="{ titleId }">
       <div class="success-icon"><AppIcon name="check-circle" :size="30" /></div>
-      <span class="eyebrow">A good find is on its way</span>
+      <span class="eyebrow">{{ modal.order?.gcash ? 'GCash payment confirmed' : 'A good find is on its way' }}</span>
       <h2 :id="titleId">You’re all set!</h2>
     </template>
-    <p class="modal-desc">Your order has been placed. Your seller will confirm your campus pickup soon.</p>
+    <p class="modal-desc">
+      <template v-if="modal.order?.gcash">
+        Your GCash payment has been recorded and your order is placed. Your seller will confirm your campus pickup soon.
+      </template>
+      <template v-else>
+        Your order has been placed. Your seller will confirm your campus pickup soon.
+      </template>
+    </p>
+    <div v-if="modal.order?.gcash" class="gcash-receipt">
+      <div><span>Account</span><strong>{{ modal.order.gcash.accountName }}</strong></div>
+      <div><span>GCash number</span><strong>{{ modal.order.gcash.mobileNumber }}</strong></div>
+      <div><span>Reference #</span><strong>{{ modal.order.gcash.referenceNumber }}</strong></div>
+    </div>
     <button type="button" class="btn btn-primary btn-block" style="margin-top: 18px" @click="viewOrders">View my orders</button>
   </BaseModal>
 </template>

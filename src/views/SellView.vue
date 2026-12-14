@@ -2,21 +2,30 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { CATEGORIES, PICKUP_LOCATIONS, STORE_TYPES } from '../data/constants'
+import { CATEGORIES, IMAGE_FALLBACK, PICKUP_LOCATIONS, STORE_TYPES, isValidImageUrl } from '../data/constants'
 import { ApiError } from '../services/api'
 
 const store = useMarketplace()
-const { currentAccount, isGuest, isAdmin, myApplication, unsubmittedApplication, unconfirmedPendingApplication, hasApiToken } = store
+const { currentAccount, isGuest, isAdmin, myApplication, rejectedApplication, unsubmittedApplication, unconfirmedPendingApplication, hasApiToken } = store
 const needsServerSignIn = computed(() => store.apiEnabled && !hasApiToken.value)
 
+function normalizeSellerStatus(raw?: string | null): 'none' | 'pending' | 'approved' | 'rejected' {
+  const s = (raw ?? '').trim().toLowerCase()
+  if (s === 'approved' || s === 'accepted' || s === 'active' || s === 'verified') return 'approved'
+  if (s === 'rejected' || s === 'declined' || s === 'denied' || s === 'not_approved' || s === 'disapproved' || s === 'refused') return 'rejected'
+  if (s === 'pending' || s === 'in_review' || s === 'under_review' || s === 'submitted') return 'pending'
+  return 'none'
+}
+
 const status = computed<'none' | 'pending' | 'approved' | 'rejected'>(() => {
-  const accStatus = currentAccount.value?.sellerStatus
-  const appStatus = myApplication.value?.status?.toLowerCase()
+  const accStatus = normalizeSellerStatus(currentAccount.value?.sellerStatus)
+  const appStatus = normalizeSellerStatus(myApplication.value?.status)
   if (accStatus === 'approved' || appStatus === 'approved') return 'approved'
-  if (accStatus === 'rejected' || appStatus === 'rejected') return 'rejected'
+  if (accStatus === 'rejected' || appStatus === 'rejected' || Boolean(rejectedApplication.value)) return 'rejected'
   if ((accStatus === 'pending' && !unconfirmedPendingApplication.value) || appStatus === 'pending') return 'pending'
   return 'none'
 })
+const rejectedStoreName = computed(() => myApplication.value?.name || rejectedApplication.value?.storeName || '')
 const reapplying = ref(false)
 const submitting = ref(false)
 const checkingStatus = ref(false)
@@ -32,8 +41,10 @@ async function checkStatus(manual = false) {
         status.value === 'approved'
           ? 'Your seller application is approved! Seller tools are unlocked.'
           : status.value === 'rejected'
-            ? 'Your application status was updated.'
-            : 'Status is still pending review.',
+            ? 'Your application was rejected. You can update your details and reapply.'
+            : status.value === 'pending'
+              ? 'Status is still pending review.'
+              : 'No active seller application found.',
       )
     }
   } finally {
@@ -62,7 +73,17 @@ const form = reactive({
   location: PICKUP_LOCATIONS[0] as string,
   permit: '',
   description: '',
+  image: '',
   agree: false,
+})
+const imageLoadError = ref(false)
+watch(() => form.image, () => {
+  imageLoadError.value = false
+})
+const storeImagePreview = computed(() => {
+  const url = form.image.trim()
+  if (!url || !isValidImageUrl(url) || imageLoadError.value) return IMAGE_FALLBACK
+  return url
 })
 const errors = ref<Record<string, string>>({})
 const submitError = ref('')
@@ -75,10 +96,15 @@ watch(unsubmittedApplication, (draft) => {
   form.location = draft.location
   form.permit = draft.permit === 'Student seller · Not required' ? '' : draft.permit
   form.description = draft.description
+  form.image = draft.image ?? ''
 }, { immediate: true })
 
 function startReapply() {
-  form.name = myApplication.value?.name ?? ''
+  form.name = rejectedStoreName.value || form.name
+  form.image = myApplication.value?.image || currentAccount.value?.storeImageUrl || form.image
+  form.agree = false
+  errors.value = {}
+  submitError.value = ''
   reapplying.value = true
 }
 
@@ -95,6 +121,7 @@ async function submit() {
   if (form.name.trim().length < 3) e.name = 'Give your store a name (at least 3 characters).'
   if (form.description.trim().length < 10) e.description = 'Tell us a little about what you’ll sell (at least 10 characters).'
   if (form.type === 'Campus vendor' && !form.permit.trim()) e.permit = 'Campus vendors need a business permit number.'
+  if (form.image.trim() && !isValidImageUrl(form.image)) e.image = 'Enter a valid image URL starting with http:// or https://.'
   if (!form.agree) e.agree = 'Please agree to the campus selling guidelines.'
   errors.value = e
   if (Object.keys(e).length) return
@@ -116,10 +143,22 @@ const steps = computed(() => [
   { title: 'Application submitted', text: 'We have your store details.', state: 'done' },
   {
     title: 'Admin review',
-    text: status.value === 'pending' ? 'A campus admin is reviewing your application.' : status.value === 'rejected' ? 'Not approved this time.' : 'Reviewed.',
-    state: status.value === 'pending' ? 'current' : 'done',
+    text:
+      status.value === 'pending'
+        ? 'A campus admin is reviewing your application.'
+        : status.value === 'rejected'
+          ? 'Your application was rejected by a campus admin.'
+          : 'Approved by campus admin.',
+    state: status.value === 'pending' ? 'current' : status.value === 'rejected' ? 'rejected' : 'done',
   },
-  { title: 'Seller tools unlocked', text: 'List finds, manage stock and orders.', state: status.value === 'approved' ? 'done' : '' },
+  {
+    title: 'Seller tools unlocked',
+    text:
+      status.value === 'rejected'
+        ? 'Update your details and apply again to unlock seller tools.'
+        : 'List finds, manage stock and orders.',
+    state: status.value === 'approved' ? 'done' : '',
+  },
 ])
 </script>
 
@@ -193,6 +232,35 @@ const steps = computed(() => [
               <textarea v-model="form.description" class="textarea" placeholder="Pre-loved textbooks, notes, and calculators..." :aria-invalid="!!errors.description" />
               <span v-if="errors.description" class="field-error">{{ errors.description }}</span>
             </label>
+            <div class="field span-2">
+              <label class="field">
+                <span>Store logo / photo URL (optional)</span>
+                <div class="url-input-row">
+                  <input
+                    v-model="form.image"
+                    class="input"
+                    type="url"
+                    inputmode="url"
+                    placeholder="https://example.com/store-logo.jpg"
+                    :aria-invalid="!!errors.image"
+                  />
+                  <button v-if="form.image" type="button" class="btn btn-secondary btn-sm" @click="form.image = ''">Clear</button>
+                </div>
+                <span v-if="errors.image" class="field-error">{{ errors.image }}</span>
+              </label>
+              <div class="image-preview-box">
+                <img :src="storeImagePreview" alt="Store photo preview" @error="imageLoadError = true" />
+                <div class="image-preview-meta">
+                  <strong>{{ form.image.trim() ? (imageLoadError ? 'Fallback placeholder shown' : 'Store photo preview') : 'No image URL entered' }}</strong>
+                  <small>
+                    <template v-if="form.image.trim() && !isValidImageUrl(form.image)">Enter a direct URL starting with http:// or https://.</template>
+                    <template v-else-if="imageLoadError">Could not load this image link. Showing the fallback placeholder instead.</template>
+                    <template v-else-if="form.image.trim()">Live preview of your store photo.</template>
+                    <template v-else>Paste a direct image link to preview your store logo.</template>
+                  </small>
+                </div>
+              </div>
+            </div>
             <label class="check-row span-2">
               <input v-model="form.agree" type="checkbox" :aria-invalid="!!errors.agree" />
               I’ll meet buyers in public campus spots and list items honestly.
@@ -215,14 +283,18 @@ const steps = computed(() => [
             </span>
             <div>
               <span class="badge" :class="status === 'approved' ? '' : status === 'pending' ? 'badge-yellow' : 'badge-red'">
-                {{ status === 'approved' ? 'Approved' : status === 'pending' ? 'Pending review' : 'Not approved' }}
+                {{ status === 'approved' ? 'Approved' : status === 'pending' ? 'Pending review' : 'Rejected' }}
               </span>
               <h2 style="margin-top: 8px">
-                {{ status === 'approved' ? 'Your store is open!' : status === 'pending' ? 'Your application is in review.' : 'Your application wasn’t approved.' }}
+                {{ status === 'approved' ? 'Your store is open!' : status === 'pending' ? 'Your application is in review.' : 'Your application was rejected.' }}
               </h2>
               <p v-if="status === 'approved'">{{ currentAccount?.storeName }} is approved. Your seller tools are unlocked, and you can still shop as usual.</p>
               <p v-else-if="status === 'pending'">{{ myApplication?.name || 'Your application' }} is waiting for a campus admin. You can keep shopping while you wait.</p>
-              <p v-else>You can update your details and apply again.</p>
+              <p v-else>
+                <template v-if="rejectedStoreName">Your application for <strong>{{ rejectedStoreName }}</strong> was rejected by a campus admin. </template>
+                <template v-else>Your seller application was rejected by a campus admin. </template>
+                Review your store details and apply again when you’re ready.
+              </p>
               <p v-if="status === 'pending' && currentAccount?.sellerApplicationId">
                 Application #{{ currentAccount.sellerApplicationId }}
               </p>
@@ -230,7 +302,11 @@ const steps = computed(() => [
           </div>
           <ol class="steps">
             <li v-for="(s, i) in steps" :key="s.title" :class="s.state">
-              <span class="step-dot"><AppIcon v-if="s.state === 'done'" name="check" :size="13" /><template v-else>{{ i + 1 }}</template></span>
+              <span class="step-dot">
+                <AppIcon v-if="s.state === 'done'" name="check" :size="13" />
+                <AppIcon v-else-if="s.state === 'rejected'" name="x" :size="13" />
+                <template v-else>{{ i + 1 }}</template>
+              </span>
               <span><strong>{{ s.title }}</strong><small>{{ s.text }}</small></span>
             </li>
           </ol>

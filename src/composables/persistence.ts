@@ -89,11 +89,21 @@ const parseOrder = (v: unknown): Order | null => {
   if (!isObj(v) || !isStr(v.id) || !oneOf(v.status, ORDER_STATUSES) || !isStr(v.buyerId)) return null
   const items = list(v.items, parseCartItem)
   if (!items?.length) return null
+  const rawGcash = isObj(v.gcash) ? v.gcash : null
+  const gcash = rawGcash && isStr(rawGcash.mobileNumber) && isStr(rawGcash.accountName) && isStr(rawGcash.referenceNumber)
+    ? {
+        mobileNumber: rawGcash.mobileNumber,
+        accountName: rawGcash.accountName,
+        referenceNumber: rawGcash.referenceNumber,
+      }
+    : undefined
   return {
     id: v.id,
     items,
     status: v.status,
     payment: str(v.payment, 'Cash on pickup'),
+    paymentStatus: v.paymentStatus === 'Paid' || v.paymentStatus === 'Pending' ? v.paymentStatus : undefined,
+    gcash,
     location: str(v.location),
     time: str(v.time),
     reviewed: v.reviewed === true,
@@ -122,6 +132,7 @@ const parseVendor = (v: unknown): VendorApplication | null =>
         location: str(v.location),
         category: str(v.category, 'Others'),
         description: str(v.description),
+        image: isStr(v.image) ? v.image : undefined,
       }
     : null
 
@@ -158,6 +169,8 @@ const parseAccount = (v: unknown): Account | null =>
         storeName: str(v.storeName),
         storeType: str(v.storeType, 'Student-owned store'),
         storePayments: str(v.storePayments, 'Cash on pickup'),
+        avatarUrl: isStr(v.avatarUrl) ? v.avatarUrl : undefined,
+        storeImageUrl: isStr(v.storeImageUrl) ? v.storeImageUrl : undefined,
       }
     : null
 

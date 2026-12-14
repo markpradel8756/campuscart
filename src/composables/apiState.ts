@@ -28,6 +28,144 @@ export const adminApplicationsStatus = ref<'idle' | 'loading' | 'ready' | 'error
 export const adminApplicationsError = ref('')
 let applicationsRequestId = 0
 
+export interface RejectedApplicationRecord {
+  id: number
+  email: string
+  storeName: string
+  rejectedAt: number
+}
+
+interface RejectedApplicationsStore {
+  ids: number[]
+  byEmail: Record<string, RejectedApplicationRecord>
+}
+
+const rejectedAppsKey = 'campuscart-rejected-applications'
+const productImagesKey = 'campuscart-product-images'
+export const rejectedAppsVersion = ref(0)
+
+function readRejectedStore(): RejectedApplicationsStore {
+  try {
+    const raw = localStorage.getItem(rejectedAppsKey)
+    if (!raw) return { ids: [], byEmail: {} }
+    const parsed = JSON.parse(raw) as Partial<RejectedApplicationsStore>
+    const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n)) : []
+    const byEmail: Record<string, RejectedApplicationRecord> = {}
+    if (parsed.byEmail && typeof parsed.byEmail === 'object') {
+      for (const [k, v] of Object.entries(parsed.byEmail)) {
+        if (v && typeof v === 'object' && typeof v.id === 'number' && typeof v.email === 'string') {
+          byEmail[k.trim().toLowerCase()] = {
+            id: v.id,
+            email: v.email.trim().toLowerCase(),
+            storeName: typeof v.storeName === 'string' ? v.storeName : '',
+            rejectedAt: typeof v.rejectedAt === 'number' ? v.rejectedAt : Date.now(),
+          }
+        }
+      }
+    }
+    return { ids, byEmail }
+  } catch {
+    return { ids: [], byEmail: {} }
+  }
+}
+
+function writeRejectedStore(store: RejectedApplicationsStore) {
+  try {
+    localStorage.setItem(rejectedAppsKey, JSON.stringify(store))
+  } catch {
+    // Ignore storage errors.
+  }
+  rejectedAppsVersion.value++
+}
+
+export function recordRejectedApplication(app: { id: number; email: string; name: string }) {
+  const store = readRejectedStore()
+  if (Number.isSafeInteger(app.id) && app.id > 0 && !store.ids.includes(app.id)) {
+    store.ids.push(app.id)
+  }
+  const email = app.email.trim().toLowerCase()
+  if (email) {
+    const existing = store.byEmail[email]
+    if (!existing || app.id >= existing.id) {
+      store.byEmail[email] = {
+        id: app.id,
+        email,
+        storeName: app.name,
+        rejectedAt: Date.now(),
+      }
+    }
+  }
+  writeRejectedStore(store)
+}
+
+export function clearRejectedApplication(email: string, approvedAppId?: number) {
+  const store = readRejectedStore()
+  let changed = false
+  const normalized = email.trim().toLowerCase()
+  if (normalized && normalized in store.byEmail) {
+    delete store.byEmail[normalized]
+    changed = true
+  }
+  if (approvedAppId && store.ids.includes(approvedAppId)) {
+    store.ids = store.ids.filter((id) => id !== approvedAppId)
+    changed = true
+  }
+  if (changed) writeRejectedStore(store)
+}
+
+export function isApplicationIdRejected(id: number): boolean {
+  void rejectedAppsVersion.value
+  return readRejectedStore().ids.includes(id)
+}
+
+export function getRejectedApplicationForEmail(email: string, activeAppId?: number): RejectedApplicationRecord | null {
+  void rejectedAppsVersion.value
+  const normalized = email.trim().toLowerCase()
+  if (!normalized) return null
+  const record = readRejectedStore().byEmail[normalized]
+  if (!record) return null
+  if (activeAppId && record.id > 0 && activeAppId > record.id) return null
+  return record
+}
+
+function readProductImages(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(productImagesKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: Record<string, string> = {}
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'string') out[k] = v
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function saveProductImage(productId: number, imageUrl: string) {
+  if (!Number.isSafeInteger(productId) || productId <= 0) return
+  try {
+    const map = readProductImages()
+    const clean = imageUrl.trim()
+    if (clean) map[String(productId)] = clean
+    else delete map[String(productId)]
+    localStorage.setItem(productImagesKey, JSON.stringify(map))
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function mergeProductImages(products: Product[]): Product[] {
+  const map = readProductImages()
+  return products.map((p) => {
+    const cached = map[String(p.id)]
+    return cached && !p.image ? { ...p, image: cached } : p
+  })
+}
+
 export async function loadCatalog(force = false) {
   if (!apiEnabled) return
   if (!force && (catalogStatus.value === 'loading' || catalogStatus.value === 'ready')) return
@@ -40,7 +178,7 @@ export async function loadCatalog(force = false) {
       api.listCategories().catch(() => [] as ApiCategory[]),
       api.listStores().catch(() => [] as ApiStore[]),
     ])
-    apiProducts.value = prods
+    apiProducts.value = mergeProductImages(prods)
     if (cats.length) apiCategories.value = cats
     if (stores.length) apiStores.value = stores
     catalogStatus.value = 'ready'
@@ -61,7 +199,29 @@ export async function loadAdminApplications(force = false) {
   try {
     const applications = await api.listApplications(activeToken)
     if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
-    apiApplications.value = applications
+    const latestIdByEmail = new Map<string, number>()
+    for (const app of applications) {
+      const email = app.email.trim().toLowerCase()
+      if (!email) continue
+      const prev = latestIdByEmail.get(email) ?? 0
+      if (app.id > prev) latestIdByEmail.set(email, app.id)
+    }
+    apiApplications.value = applications.map((app) => {
+      const email = app.email.trim().toLowerCase()
+      const isLatestForEmail = !email || latestIdByEmail.get(email) === app.id
+      if (app.status === 'Approved') {
+        clearRejectedApplication(app.email, app.id)
+        return app
+      }
+      if (app.status === 'Rejected') {
+        if (isLatestForEmail) recordRejectedApplication({ id: app.id, email: app.email, name: app.name })
+        return app
+      }
+      if (isApplicationIdRejected(app.id)) {
+        return { ...app, status: 'Rejected' as const }
+      }
+      return app
+    })
     adminApplicationsStatus.value = 'ready'
   } catch (error) {
     if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
@@ -97,7 +257,7 @@ export async function loadAdminData(force = false) {
 
     if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
     if (productsRes.status === 'fulfilled') {
-      apiProducts.value = productsRes.value
+      apiProducts.value = mergeProductImages(productsRes.value)
       catalogStatus.value = 'ready'
     }
 
@@ -141,9 +301,24 @@ function hasApprovalNotification(notifications: AppNotification[]): boolean {
   })
 }
 
+function hasRejectionNotification(notifications: AppNotification[]): boolean {
+  return notifications.some((n) => {
+    const t = n.text.toLowerCase()
+    const isSellerRelated = t.includes('seller') || t.includes('store') || t.includes('vendor') || t.includes('application')
+    const isRejected =
+      t.includes('rejected') ||
+      t.includes('declined') ||
+      t.includes('denied') ||
+      t.includes('not approved') ||
+      t.includes('wasn’t approved') ||
+      t.includes("wasn't approved")
+    return isSellerRelated && isRejected
+  })
+}
+
 /**
  * Re-fetches the signed-in user's latest role, store, and seller application status from the backend DB.
- * Uses GET /users/:id alongside GET /auth/profile so approvals take effect even if the JWT payload is stale.
+ * Uses GET /users/:id alongside GET /auth/profile so approvals and rejections take effect even if the JWT payload is stale.
  */
 export function refreshAccountStatus(): Promise<void> {
   const activeToken = getApiToken()
@@ -168,6 +343,7 @@ export function refreshAccountStatus(): Promise<void> {
     if (notifRes.status === 'fulfilled') apiNotifications.value = notifRes.value
 
     const base = freshProfile ?? apiProfile.value
+    const cached = readApiProfileCache(base.email)
     const numericId = Number(base.id)
     const ownedStore = Number.isSafeInteger(numericId)
       ? apiStores.value.find((s) => s.ownerId === numericId)
@@ -177,21 +353,37 @@ export function refreshAccountStatus(): Promise<void> {
     const resolvedStoreName = ownedStore?.name || dbUser?.storeName || base.storeName || undefined
 
     const notifApproved = hasApprovalNotification(apiNotifications.value)
-    let resolvedSellerStatus: SellerStatus | undefined =
-      dbUser?.sellerStatus && dbUser.sellerStatus !== 'none'
-        ? dbUser.sellerStatus
-        : freshProfile?.sellerStatus && freshProfile.sellerStatus !== 'none'
-          ? freshProfile.sellerStatus
-          : base.sellerStatus
+    const notifRejected = hasRejectionNotification(apiNotifications.value)
+    const rejectedRecord = getRejectedApplicationForEmail(base.email)
 
-    if (
+    const isApproved = Boolean(
       resolvedStoreName ||
       dbUser?.sellerStatus === 'approved' ||
       freshProfile?.isSeller ||
       freshProfile?.sellerStatus === 'approved' ||
-      notifApproved
-    ) {
+      notifApproved,
+    )
+    const isRejected = Boolean(
+      dbUser?.sellerStatus === 'rejected' ||
+      freshProfile?.sellerStatus === 'rejected' ||
+      notifRejected ||
+      rejectedRecord,
+    )
+    const isPending = Boolean(
+      dbUser?.sellerStatus === 'pending' ||
+      freshProfile?.sellerStatus === 'pending' ||
+      apiProfile.value.sellerStatus === 'pending' ||
+      cached?.sellerStatus === 'pending',
+    )
+
+    let resolvedSellerStatus: SellerStatus = 'none'
+    if (isApproved) {
       resolvedSellerStatus = 'approved'
+      clearRejectedApplication(base.email)
+    } else if (isRejected) {
+      resolvedSellerStatus = 'rejected'
+    } else if (isPending) {
+      resolvedSellerStatus = 'pending'
     }
 
     const updated: ApiProfile & { college?: College } = {
@@ -237,7 +429,7 @@ export async function loadSellerData() {
     api.getStoreReviews(activeToken),
     api.listCategories(),
   ])
-  if (myProdsRes.status === 'fulfilled') apiMyProducts.value = myProdsRes.value
+  if (myProdsRes.status === 'fulfilled') apiMyProducts.value = mergeProductImages(myProdsRes.value)
   if (storeOrdersRes.status === 'fulfilled') apiStoreOrders.value = storeOrdersRes.value
   if (payoutsRes.status === 'fulfilled') apiPayouts.value = payoutsRes.value
   if (reviewsRes.status === 'fulfilled') apiStoreReviews.value = reviewsRes.value
@@ -290,7 +482,7 @@ export function saveApiProfileCache(profile: ApiProfile) {
   }
 }
 
-function readApiProfileCache(email: string): ApiProfile | null {
+export function readApiProfileCache(email: string): ApiProfile | null {
   try {
     const raw = localStorage.getItem(profileKey(email))
     if (!raw) return null
@@ -431,6 +623,7 @@ export function purgeApiAccountCache(email: string) {
   } catch {
     // Ignore storage errors.
   }
+  clearRejectedApplication(email)
   setApiSession('', null)
 }
 
@@ -438,8 +631,31 @@ export function setApiSession(newToken: string, profile: ApiProfile | null) {
   if (token !== newToken || !profile?.isAdmin) clearAdminApplications()
   token = newToken
   hasApiToken.value = Boolean(newToken)
-  if (profile) saveApiProfileCache(profile)
-  apiProfile.value = profile && { ...profile, college: readApiCollege(profile.email) }
+  let resolvedProfile = profile
+  if (profile) {
+    const cached = readApiProfileCache(profile.email)
+    const rejectedRecord = getRejectedApplicationForEmail(profile.email)
+    let sellerStatus = profile.sellerStatus
+    if (profile.isSeller || profile.storeName || sellerStatus === 'approved') {
+      sellerStatus = 'approved'
+      clearRejectedApplication(profile.email)
+    } else if (sellerStatus === 'rejected' || rejectedRecord) {
+      sellerStatus = 'rejected'
+    } else if (!sellerStatus || sellerStatus === 'none') {
+      if (cached?.sellerStatus && cached.sellerStatus !== 'none') {
+        sellerStatus = cached.sellerStatus
+      }
+    }
+    resolvedProfile = {
+      ...profile,
+      isSeller: sellerStatus === 'approved',
+      sellerStatus,
+      storeName: profile.storeName || (sellerStatus === 'approved' ? cached?.storeName : undefined),
+      storeId: profile.storeId ?? (sellerStatus === 'approved' ? cached?.storeId : undefined),
+    }
+    saveApiProfileCache(resolvedProfile)
+  }
+  apiProfile.value = resolvedProfile && { ...resolvedProfile, college: readApiCollege(resolvedProfile.email) }
   sessionStatus.value = 'ready'
   if (!profile) {
     apiUsers.value = []

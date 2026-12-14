@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import BaseModal from '../BaseModal.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
-import { REPORT_REASONS } from '../../data/constants'
+import { IMAGE_FALLBACK, REPORT_REASONS, onImageError } from '../../data/constants'
 
 const store = useMarketplace()
 const { modal } = store
@@ -31,7 +31,7 @@ function submit() {
       <p class="modal-desc">Reports are reviewed by the campus admin team.</p>
     </template>
     <div v-if="modal.product" class="product-mini">
-      <img v-if="modal.product.image" :src="modal.product.image" :alt="modal.product.name" />
+      <img :src="modal.product.image || IMAGE_FALLBACK" :alt="modal.product.name" @error="onImageError" />
       {{ modal.product.name }}
     </div>
     <form class="form-stack" novalidate @submit.prevent="submit">

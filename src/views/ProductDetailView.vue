@@ -5,7 +5,7 @@ import AppIcon from '../components/AppIcon.vue'
 import CatalogFeedback from '../components/CatalogFeedback.vue'
 import QuantityStepper from '../components/QuantityStepper.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { initialsOf, money } from '../data/constants'
+import { IMAGE_FALLBACK, initialsOf, money, onImageError } from '../data/constants'
 import { catalogStatus, loadCatalog } from '../composables/apiState'
 
 const props = defineProps<{ id: number }>()
@@ -75,8 +75,7 @@ function report() {
 
       <div v-else class="detail-grid">
         <div class="detail-media">
-          <img v-if="product.image" :src="product.image" :alt="product.name" />
-          <span v-else class="product-no-image"><AppIcon name="box" :size="24" />No photo</span>
+          <img :src="product.image || IMAGE_FALLBACK" :alt="product.name" @error="onImageError" />
           <button
             type="button"
             class="save-btn"

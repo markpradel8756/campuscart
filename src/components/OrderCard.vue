@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Order, UserRole } from '../types'
-import { money } from '../data/constants'
+import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
 import AppIcon from './AppIcon.vue'
 import StatusBadge from './StatusBadge.vue'
 
@@ -16,7 +16,14 @@ const emit = defineEmits<{
 
 const store = computed(() => props.order.items[0]?.product.store ?? 'Campus store')
 const total = computed(() => props.order.items.reduce((sum, i) => sum + i.qty * i.product.price, 0))
-const paymentStatus = computed(() => (props.order.status === 'Completed' ? 'Paid' : 'Payment pending'))
+const isPaid = computed(() => props.order.paymentStatus === 'Paid' || Boolean(props.order.gcash) || props.order.status === 'Completed')
+const paymentStatus = computed(() =>
+  props.order.gcash || (props.order.paymentStatus === 'Paid' && props.order.payment.toLowerCase().includes('gcash'))
+    ? 'Paid via GCash'
+    : isPaid.value
+      ? 'Paid'
+      : 'Payment pending',
+)
 
 const pickupTime = computed(() => {
   const d = new Date(props.order.time)
@@ -57,8 +64,7 @@ const isBuyer = computed(() => props.role === 'Buyer')
 
     <div class="order-items">
       <div v-for="item in order.items" :key="item.product.id" class="order-item">
-        <img v-if="item.product.image" :src="item.product.image" :alt="item.product.name" />
-        <span v-else class="vendor-logo" style="width: 44px; height: 44px"><AppIcon name="box" :size="18" /></span>
+        <img :src="item.product.image || IMAGE_FALLBACK" :alt="item.product.name" @error="onImageError" />
         <div>
           <strong>{{ item.product.name }}</strong>
           <small>Qty {{ item.qty }} · {{ money(item.product.price) }} each</small>
@@ -82,7 +88,7 @@ const isBuyer = computed(() => props.role === 'Buyer')
       </div>
       <div class="order-detail">
         <small>Payment status</small>
-        <span><AppIcon :name="order.status === 'Completed' ? 'check-circle' : 'clock'" :size="13" />{{ paymentStatus }}</span>
+        <span><AppIcon :name="isPaid ? 'check-circle' : 'clock'" :size="13" />{{ paymentStatus }}</span>
       </div>
     </div>
 

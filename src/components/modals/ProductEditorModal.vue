@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from '../BaseModal.vue'
-import AppIcon from '../AppIcon.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
-import { CATEGORIES, CONDITIONS } from '../../data/constants'
+import { CATEGORIES, CONDITIONS, IMAGE_FALLBACK, isValidImageUrl } from '../../data/constants'
 
 const store = useMarketplace()
 const { modal, apiCategories } = store
@@ -26,10 +25,22 @@ const form = reactive({
   image: '',
 })
 const errors = ref<Record<string, string>>({})
+const imageLoadError = ref(false)
+
+watch(() => form.image, () => {
+  imageLoadError.value = false
+})
+
+const previewSrc = computed(() => {
+  const url = form.image.trim()
+  if (!url || !isValidImageUrl(url) || imageLoadError.value) return IMAGE_FALLBACK
+  return url
+})
 
 watch(open, (o) => {
   if (!o) return
   errors.value = {}
+  imageLoadError.value = false
   const p = modal.product
   const defaultCat = categoryOptions.value[0]?.name ?? 'Books'
   Object.assign(form, p
@@ -37,23 +48,15 @@ watch(open, (o) => {
     : { name: '', description: '', price: '', stock: 1, category: defaultCat, condition: 'Like new', image: '' })
 })
 
-function onFiles(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (typeof reader.result === 'string') form.image = reader.result
-  }
-  reader.readAsDataURL(file)
-}
-
 async function save() {
   const e: Record<string, string> = {}
   const price = Number(form.price)
   const stock = Number(form.stock)
+  const imageUrl = form.image.trim()
   if (!form.name.trim()) e.name = 'Product name is required.'
   if (form.price === '' || !Number.isFinite(price) || price < 1) e.price = 'Price must be at least ₱1.'
   if (form.stock === '' || !Number.isInteger(stock) || stock < 0) e.stock = 'Stock must be 0 or more.'
+  if (imageUrl && !isValidImageUrl(imageUrl)) e.image = 'Enter a valid image URL starting with http:// or https://.'
   errors.value = e
   if (Object.keys(e).length) return
   const catObj = categoryOptions.value.find((c) => c.name === form.category)
@@ -66,7 +69,7 @@ async function save() {
       category: form.category,
       categoryId: catObj?.id,
       condition: form.condition,
-      image: form.image,
+      image: imageUrl,
     },
     editing.value,
   )
@@ -84,7 +87,7 @@ async function save() {
       <div class="form-grid">
         <label class="field span-2">
           <span>Product name</span>
-          <input v-model="form.name" class="input" type="text" required />
+          <input v-model="form.name" class="input" type="text" required :aria-invalid="!!errors.name" />
           <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
         </label>
         <label class="field span-2">
@@ -93,12 +96,12 @@ async function save() {
         </label>
         <label class="field">
           <span>Price (₱)</span>
-          <input v-model="form.price" class="input" type="number" min="1" required inputmode="numeric" />
+          <input v-model="form.price" class="input" type="number" min="1" required inputmode="numeric" :aria-invalid="!!errors.price" />
           <span v-if="errors.price" class="field-error">{{ errors.price }}</span>
         </label>
         <label class="field">
           <span>Stock</span>
-          <input v-model="form.stock" class="input" type="number" min="0" required inputmode="numeric" />
+          <input v-model="form.stock" class="input" type="number" min="0" required inputmode="numeric" :aria-invalid="!!errors.stock" />
           <span v-if="errors.stock" class="field-error">{{ errors.stock }}</span>
         </label>
         <label class="field">
@@ -114,12 +117,33 @@ async function save() {
           </select>
         </label>
         <div class="field span-2">
-          <span class="field-label">Product photo (optional)</span>
-          <label class="file-drop">
-            <AppIcon name="image" :size="20" />
-            <span>{{ form.image ? 'Photo selected · click to change' : 'Choose a photo' }}</span>
-            <input type="file" accept="image/*" aria-label="Product photo" @change="onFiles" />
+          <label class="field">
+            <span>Product image URL (optional)</span>
+            <div class="url-input-row">
+              <input
+                v-model="form.image"
+                class="input"
+                type="url"
+                inputmode="url"
+                placeholder="https://example.com/product-photo.jpg"
+                :aria-invalid="!!errors.image"
+              />
+              <button v-if="form.image" type="button" class="btn btn-secondary btn-sm" @click="form.image = ''">Clear</button>
+            </div>
+            <span v-if="errors.image" class="field-error">{{ errors.image }}</span>
           </label>
+          <div class="image-preview-box">
+            <img :src="previewSrc" alt="Product thumbnail preview" @error="imageLoadError = true" />
+            <div class="image-preview-meta">
+              <strong>{{ form.image.trim() ? (imageLoadError ? 'Fallback placeholder shown' : 'Live thumbnail preview') : 'No image URL entered' }}</strong>
+              <small>
+                <template v-if="form.image.trim() && !isValidImageUrl(form.image)">Enter a direct URL starting with http:// or https://.</template>
+                <template v-else-if="imageLoadError">Could not load this image link. Showing the fallback placeholder instead.</template>
+                <template v-else-if="form.image.trim()">Preview of how your listing photo will appear.</template>
+                <template v-else>Paste a direct image link (JPG, PNG, or WebP) to preview it here.</template>
+              </small>
+            </div>
+          </div>
         </div>
       </div>
       <div class="modal-actions">

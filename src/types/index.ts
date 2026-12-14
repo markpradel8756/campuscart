@@ -53,6 +53,12 @@ export interface CartLine {
 
 export type OrderStatus = 'Pending' | 'Confirmed' | 'Ready for Pickup' | 'Completed' | 'Cancelled'
 
+export interface GCashPaymentDetails {
+  mobileNumber: string
+  accountName: string
+  referenceNumber: string
+}
+
 export interface Order {
   id: string
   apiId?: number
@@ -60,6 +66,8 @@ export interface Order {
   items: CartItem[]
   status: OrderStatus
   payment: string
+  paymentStatus?: 'Paid' | 'Pending'
+  gcash?: GCashPaymentDetails
   location: string
   time: string
   reviewed?: boolean
@@ -95,6 +103,7 @@ export interface VendorApplication {
   location: string
   category: string
   description: string
+  image?: string
 }
 
 export type SellerStatus = 'none' | 'pending' | 'approved' | 'rejected'
@@ -116,6 +125,8 @@ export interface Account {
   storeName: string
   storeType: string
   storePayments: string
+  avatarUrl?: string
+  storeImageUrl?: string
 }
 
 export interface Review {

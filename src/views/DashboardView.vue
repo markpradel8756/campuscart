@@ -4,7 +4,7 @@ import AppIcon from '../components/AppIcon.vue'
 import StatCard from '../components/StatCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { money } from '../data/constants'
+import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
 
 const store = useMarketplace()
 const { role, products, orders, reports, vendors, apiStores, adminDataStatus, storeReviews, pendingOrders, completedOrders, lowStockProducts, pendingApplications, openReports, myProducts, storeOrders, currentAccount, storeName, accounts } = store
@@ -60,8 +60,7 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
           <button type="button" class="link-btn" @click="store.navigate('orders')">View all <AppIcon name="arrow-right" :size="13" /></button>
         </div>
         <div v-for="o in recentOrders" :key="o.id" class="mini-row">
-          <img v-if="o.items[0].product.image" :src="o.items[0].product.image" :alt="o.items[0].product.name" />
-          <span v-else class="attention-icon"><AppIcon name="box" :size="16" /></span>
+          <img :src="o.items[0].product.image || IMAGE_FALLBACK" :alt="o.items[0].product.name" @error="onImageError" />
           <div class="grow">
             <strong>{{ o.items[0].product.name }}<template v-if="o.items.length > 1"> +{{ o.items.length - 1 }} more</template></strong>
             <small>{{ o.id }} · {{ money(storeTotal(o.id)) }}</small>
@@ -77,8 +76,7 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
           <span class="badge badge-yellow">{{ lowStockProducts.length }}</span>
         </div>
         <div v-for="p in lowStockProducts" :key="p.id" class="mini-row">
-          <img v-if="p.image" :src="p.image" :alt="p.name" />
-          <span v-else class="attention-icon"><AppIcon name="box" :size="16" /></span>
+          <img :src="p.image || IMAGE_FALLBACK" :alt="p.name" @error="onImageError" />
           <div class="grow">
             <strong>{{ p.name }}</strong>
             <small>{{ p.stock === 0 ? 'Out of stock' : `${p.stock} left` }}</small>

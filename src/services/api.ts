@@ -195,14 +195,14 @@ function normalizeSellerStatus(rawRole: string, rawStatus: string, hasStore: boo
     return 'approved'
   }
   if (s === 'pending' || s === 'in_review' || s === 'under_review' || s === 'submitted') return 'pending'
-  if (s === 'rejected' || s === 'declined' || s === 'denied') return 'rejected'
+  if (s === 'rejected' || s === 'declined' || s === 'denied' || s === 'not_approved' || s === 'disapproved' || s === 'refused') return 'rejected'
   return 'none'
 }
 
 function normalizeAppStatus(value: unknown): ApplicationStatus {
   const s = string(value).toUpperCase()
   if (s === 'APPROVED' || s === 'ACCEPTED') return 'Approved'
-  if (s === 'REJECTED' || s === 'DECLINED') return 'Rejected'
+  if (s === 'REJECTED' || s === 'DECLINED' || s === 'DENIED' || s === 'NOT_APPROVED' || s === 'DISAPPROVED' || s === 'REFUSED') return 'Rejected'
   return 'Pending'
 }
 
@@ -293,6 +293,7 @@ function applicationFromApi(value: unknown): VendorApplication | null {
     location: string(app.location) || 'Main Campus',
     category: string(app.category) || 'Campus finds',
     description: reason,
+    image: string(app.imageUrl ?? app.image) || undefined,
   }
 }
 
@@ -561,6 +562,17 @@ export const api = {
   async approveApplication(token: string, id: number): Promise<void> {
     await request(`/stores/applications/${id}/approve`, { method: 'PATCH', token, ignoreSuccessBody: true })
   },
+  async rejectApplication(token: string, id: number): Promise<boolean> {
+    try {
+      await request(`/stores/applications/${id}/reject`, { method: 'PATCH', token, ignoreSuccessBody: true })
+      return true
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+        return false
+      }
+      throw error
+    }
+  },
   async createStore(token: string, name: string): Promise<void> {
     await request('/stores', { method: 'POST', token, body: { name }, ignoreSuccessBody: true })
   },
@@ -632,6 +644,14 @@ export const api = {
   async checkout(token: string): Promise<Order | null> {
     const payload = await request('/orders/checkout', { method: 'POST', token, body: { acceptedPolicy: true } })
     return orderFromApi(payload)
+  },
+  async submitPayment(token: string, orderId: number, method: string, paymentDetails: string): Promise<void> {
+    await request('/payments/checkout', {
+      method: 'POST',
+      token,
+      body: { orderId, method, paymentDetails },
+      ignoreSuccessBody: true,
+    })
   },
   async getMyOrders(token: string, buyerId = ''): Promise<Order[]> {
     const payload = await request('/orders/my-orders', { token })

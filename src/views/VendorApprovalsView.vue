@@ -3,6 +3,7 @@ import { computed, onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
+import { onImageError } from '../data/constants'
 
 const store = useMarketplace()
 const { vendors, adminApplicationsStatus, adminApplicationsError } = store
@@ -43,7 +44,10 @@ const list = computed(() => store.apiEnabled ? vendors.value : [...vendors.value
     <div v-else-if="list.length" class="card-list">
       <article v-for="v in list" :key="v.id" class="vendor-card">
         <div class="vendor-top">
-          <span class="vendor-logo"><AppIcon name="store" :size="20" /></span>
+          <span class="vendor-logo">
+            <img v-if="v.image" :src="v.image" :alt="v.name" class="vendor-logo-img" @error="onImageError" />
+            <AppIcon v-else name="store" :size="20" />
+          </span>
           <div>
             <h3>{{ v.name }}</h3>
             <small>{{ v.type }}</small>

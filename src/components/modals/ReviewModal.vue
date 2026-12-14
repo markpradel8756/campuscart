@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import BaseModal from '../BaseModal.vue'
 import AppIcon from '../AppIcon.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
+import { IMAGE_FALLBACK, onImageError } from '../../data/constants'
 
 const store = useMarketplace()
 const { modal } = store
@@ -28,7 +29,7 @@ function submit() {
       <p class="modal-desc">Your experience helps other students shop with confidence.</p>
     </template>
     <div v-if="modal.order" class="product-mini">
-      <img v-if="modal.order.items[0].product.image" :src="modal.order.items[0].product.image" :alt="modal.order.items[0].product.name" />
+      <img :src="modal.order.items[0].product.image || IMAGE_FALLBACK" :alt="modal.order.items[0].product.name" @error="onImageError" />
       {{ modal.order.items[0].product.name }} · {{ modal.order.id }}
     </div>
     <form class="form-stack" novalidate @submit.prevent="submit">

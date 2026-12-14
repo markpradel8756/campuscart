@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Product } from '../types'
-import { money } from '../data/constants'
+import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
 import AppIcon from './AppIcon.vue'
 
 defineProps<{ product: Product; saved: boolean; readOnly?: boolean }>()
@@ -22,8 +22,7 @@ const emit = defineEmits<{ open: [product: Product]; toggleSave: [id: number] }>
     </button>
     <button type="button" class="product-card-open" :aria-label="`View ${product.name}, ${money(product.price)}`" @click="emit('open', product)">
       <div class="product-media">
-        <img v-if="product.image" :src="product.image" :alt="product.name" loading="lazy" />
-        <span v-else class="product-no-image"><AppIcon name="box" :size="24" />No photo</span>
+        <img :src="product.image || IMAGE_FALLBACK" :alt="product.name" loading="lazy" @error="onImageError" />
         <span v-if="product.condition" class="badge">{{ product.condition }}</span>
       </div>
       <div class="product-body">
