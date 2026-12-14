@@ -41,9 +41,79 @@ interface RejectedApplicationsStore {
 }
 
 const rejectedAppsKey = 'campuscart-rejected-applications'
+const approvedAppsKey = 'campuscart-approved-applications'
 const productImagesKey = 'campuscart-product-images'
 const removedUsersKey = 'campuscart-removed-users'
 export const rejectedAppsVersion = ref(0)
+export const approvedAppsVersion = ref(0)
+
+function readApprovedAppsMap(): Record<string, VendorApplication> {
+  try {
+    const raw = localStorage.getItem(approvedAppsKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: Record<string, VendorApplication> = {}
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!v || typeof v !== 'object') continue
+        const app = v as Partial<VendorApplication>
+        if (typeof app.id === 'number' && typeof app.name === 'string') {
+          out[k] = {
+            id: app.id,
+            fromApi: app.fromApi,
+            accountId: typeof app.accountId === 'string' ? app.accountId : null,
+            applicant: typeof app.applicant === 'string' ? app.applicant : 'Campus business',
+            email: typeof app.email === 'string' ? app.email.trim().toLowerCase() : '',
+            name: app.name,
+            type: typeof app.type === 'string' ? app.type : 'Student-owned store',
+            status: 'Approved',
+            permit: typeof app.permit === 'string' ? app.permit : 'Student seller',
+            campus: typeof app.campus === 'string' ? app.campus : 'Main Campus',
+            location: typeof app.location === 'string' ? app.location : 'Main Campus',
+            category: typeof app.category === 'string' ? app.category : 'Campus finds',
+            description: typeof app.description === 'string' ? app.description : '',
+            image: typeof app.image === 'string' ? app.image : undefined,
+          }
+        }
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function writeApprovedAppsMap(map: Record<string, VendorApplication>) {
+  try {
+    localStorage.setItem(approvedAppsKey, JSON.stringify(map))
+  } catch {
+    // Ignore storage errors.
+  }
+  approvedAppsVersion.value++
+}
+
+export function recordApprovedApplication(app: VendorApplication) {
+  const email = app.email.trim().toLowerCase()
+  const key = email || `id:${app.id}`
+  const map = readApprovedAppsMap()
+  map[key] = { ...app, email, status: 'Approved' }
+  writeApprovedAppsMap(map)
+}
+
+export function clearApprovedApplication(email: string) {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized) return
+  const map = readApprovedAppsMap()
+  if (normalized in map) {
+    delete map[normalized]
+    writeApprovedAppsMap(map)
+  }
+}
+
+export function getSavedApprovedApplications(): VendorApplication[] {
+  void approvedAppsVersion.value
+  return Object.values(readApprovedAppsMap()).filter((app) => !isUserRemoved(undefined, app.email))
+}
 
 interface RemovedUsersStore {
   ids: number[]
@@ -77,6 +147,7 @@ export function recordRemovedUser(apiId: number | undefined, email: string) {
   const normalized = email.trim().toLowerCase()
   if (normalized && !store.emails.includes(normalized)) store.emails.push(normalized)
   writeRemovedUsers(store)
+  if (normalized) clearApprovedApplication(normalized)
 }
 
 export function clearRemovedUser(email: string, apiId?: number) {
@@ -262,6 +333,7 @@ export async function loadAdminApplications(force = false) {
       const isLatestForEmail = !email || latestIdByEmail.get(email) === app.id
       if (app.status === 'Approved') {
         clearRejectedApplication(app.email, app.id)
+        recordApprovedApplication(app)
         return app
       }
       if (app.status === 'Rejected') {
@@ -784,6 +856,7 @@ export function clearApiAccountCacheForEmail(email: string) {
     // Ignore storage errors.
   }
   clearRejectedApplication(email)
+  clearApprovedApplication(email)
 }
 
 export function purgeApiAccountCache(email: string) {

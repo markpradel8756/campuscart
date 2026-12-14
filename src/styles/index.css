@@ -632,6 +632,15 @@ a { color: inherit; }
 .search-inline .input { padding-left: 38px; }
 
 .card-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.vendor-sections { display: flex; flex-direction: column; gap: 28px; }
+.vendor-section { display: flex; flex-direction: column; gap: 12px; }
+.vendor-section-head { display: flex; align-items: center; gap: 10px; }
+.vendor-section-head h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.03em; }
+.vendor-section-empty {
+  display: flex; align-items: center; gap: 10px; padding: 16px 18px;
+  font-size: 13px; color: var(--muted); background: var(--canvas);
+}
+.vendor-section-empty .app-icon { color: var(--green); }
 .vendor-card, .report-card, .review-card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .vendor-top { display: flex; align-items: flex-start; gap: 12px; }
 .vendor-logo { width: 44px; height: 44px; border-radius: 12px; overflow: hidden; display: grid; place-items: center; background: var(--cream); color: var(--cream-ink); flex: none; }

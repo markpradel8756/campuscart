@@ -47,7 +47,9 @@ import {
   ensureSellerStore,
   getApiToken,
   getRejectedApplicationForEmail,
+  getSavedApprovedApplications,
   hasApiToken,
+  isUserRemoved,
   loadAdminApplications,
   loadAdminData,
   loadBuyerData,
@@ -55,6 +57,7 @@ import {
   loadSellerData,
   purgeApiAccountCache,
   readApiProfileCache,
+  recordApprovedApplication,
   recordRejectedApplication,
   recordRemovedUser,
   refreshAccountStatus,
@@ -76,6 +79,88 @@ const products = computed<Product[]>(() => {
 const accounts = computed<Account[]>(() => (apiEnabled ? apiUsers.value : db.accounts))
 
 const vendors = computed<VendorApplication[]>(() => apiEnabled ? apiApplications.value : db.vendors)
+
+const approvedVendors = computed<VendorApplication[]>(() => {
+  const result: VendorApplication[] = []
+  const seenEmails = new Set<string>()
+  const seenAccountIds = new Set<string>()
+  const seenStoreNames = new Set<string>()
+
+  const pushUnique = (app: VendorApplication) => {
+    const email = app.email ? normalizeEmail(app.email) : ''
+    const accId = app.accountId ?? ''
+    const storeKey = app.name.trim().toLowerCase()
+    if (email && seenEmails.has(email)) return
+    if (!email && accId && seenAccountIds.has(accId)) return
+    if (!email && !accId && storeKey && seenStoreNames.has(storeKey)) return
+    if (email) seenEmails.add(email)
+    if (accId) seenAccountIds.add(accId)
+    if (storeKey) seenStoreNames.add(storeKey)
+    result.push({ ...app, status: 'Approved' })
+  }
+
+  for (const app of vendors.value) {
+    if (app.status === 'Approved') pushUnique(app)
+  }
+
+  if (apiEnabled) {
+    for (const saved of getSavedApprovedApplications()) {
+      pushUnique(saved)
+    }
+
+    const storeByOwner = new Map(apiStores.value.map((s) => [s.ownerId, s]))
+    for (const u of apiUsers.value) {
+      if (u.sellerStatus !== 'approved') continue
+      const owned = u.apiId ? storeByOwner.get(u.apiId) : undefined
+      const email = normalizeEmail(u.email)
+      if (seenEmails.has(email)) {
+        const existing = result.find((item) => normalizeEmail(item.email) === email)
+        if (existing && owned?.name) existing.name = owned.name
+        continue
+      }
+      pushUnique({
+        id: -(u.apiId ?? result.length + 1) - 1000,
+        fromApi: true,
+        accountId: u.id,
+        applicant: u.name,
+        email,
+        name: owned?.name || u.storeName || `${u.name}’s Store`,
+        type: u.storeType || 'Student-owned store',
+        status: 'Approved',
+        permit: 'Verified campus seller',
+        campus: u.campus || 'Main Campus',
+        location: u.campus || 'Main Campus',
+        category: 'Campus finds',
+        description: '',
+        image: u.storeImageUrl,
+      })
+    }
+
+    for (const s of apiStores.value) {
+      if (isUserRemoved(s.ownerId, '')) continue
+      const accId = s.ownerId ? `api-${s.ownerId}` : ''
+      if (accId && seenAccountIds.has(accId)) continue
+      if (seenStoreNames.has(s.name.trim().toLowerCase())) continue
+      pushUnique({
+        id: -s.id - 100_000,
+        fromApi: true,
+        accountId: accId || null,
+        applicant: s.ownerName || 'Verified seller',
+        email: '',
+        name: s.name,
+        type: 'Student-owned store',
+        status: 'Approved',
+        permit: 'Verified campus seller',
+        campus: 'Main Campus',
+        location: 'Main Campus',
+        category: 'Campus finds',
+        description: '',
+      })
+    }
+  }
+
+  return result
+})
 
 const reports = computed<ProductReport[]>(() => {
   if (!apiEnabled || !apiReports.value.length) return db.reports
@@ -883,6 +968,12 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
     try {
       await api.approveApplication(activeToken, app.id)
       clearRejectedApplication(appEmail, app.id)
+      recordApprovedApplication({ ...app, status: 'Approved' })
+      if (apiApplications.value.some((item) => item.id === app.id)) {
+        apiApplications.value = apiApplications.value.map((item) =>
+          item.id === app.id ? { ...item, status: 'Approved' } : item,
+        )
+      }
       const localAcc =
         (app.accountId ? db.accounts.find((a) => a.id === app.accountId) : undefined) ??
         (appEmail ? db.accounts.find((a) => a.email.toLowerCase() === appEmail) : undefined) ??
@@ -898,7 +989,7 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
       flushSave()
       if (getApiToken() === activeToken) {
         showToast(`${app.name} was approved.`)
-        await loadAdminApplications(true)
+        await Promise.allSettled([loadAdminApplications(true), loadAdminData(true)])
       }
     } catch (error) {
       showToast(error instanceof ApiError ? error.message : 'Could not approve application.')
@@ -1144,7 +1235,7 @@ export function useMarketplace() {
   return {
     apiEnabled, apiCategories, apiStores, apiPayouts, adminDataStatus, adminDataError,
     adminApplicationsStatus, adminApplicationsError, hasApiToken,
-    products, cart, orders, reports, vendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
+    products, cart, orders, reports, vendors, approvedVendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
     currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication, rejectedApplication, unsubmittedApplication, unconfirmedPendingApplication,
     hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,

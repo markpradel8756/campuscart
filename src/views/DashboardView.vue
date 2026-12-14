@@ -7,20 +7,14 @@ import { useMarketplace } from '../composables/useMarketplace'
 import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
 
 const store = useMarketplace()
-const { role, products, orders, reports, vendors, apiStores, adminDataStatus, storeReviews, pendingOrders, completedOrders, lowStockProducts, pendingApplications, openReports, myProducts, storeOrders, currentAccount, storeName, accounts } = store
+const { role, products, orders, reports, vendors, approvedVendors, adminDataStatus, storeReviews, pendingOrders, completedOrders, lowStockProducts, pendingApplications, openReports, myProducts, storeOrders, currentAccount, storeName, accounts } = store
 
 onMounted(() => {
   if (role.value === 'Admin') void store.loadAdminData(true)
   else if (role.value === 'Seller') void store.loadSellerData()
 })
 
-const approvedCount = computed(() =>
-  Math.max(
-    apiStores.value.length,
-    vendors.value.filter((v) => v.status === 'Approved').length +
-      accounts.value.filter((a) => a.sellerStatus === 'approved' && !vendors.value.some((v) => v.accountId === a.id)).length,
-  ),
-)
+const approvedCount = computed(() => approvedVendors.value.length)
 
 const recentOrders = computed(() => storeOrders.value.slice(0, 4))
 const storeTotal = (id: string) => {
