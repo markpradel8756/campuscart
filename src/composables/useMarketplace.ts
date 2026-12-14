@@ -474,20 +474,26 @@ async function deleteCurrentAccount(): Promise<{ serverDeleted: boolean }> {
 }
 
 async function adminDeleteUser(user: Account): Promise<boolean> {
-  const activeToken = getApiToken()
-  if (apiEnabled && activeToken && user.apiId) {
-    try {
-      await api.deleteUser(String(user.apiId), activeToken)
-      apiUsers.value = apiUsers.value.filter((u) => u.id !== user.id)
-      showToast(`${user.name} was removed.`)
-      return true
-    } catch (error) {
-      showToast(error instanceof ApiError ? error.message : 'Could not delete user.')
+  if (apiEnabled) {
+    const activeToken = getApiToken()
+    if (!isAdmin.value || !activeToken || !user.apiId) {
+      showToast('Refresh the server users list and select a server account to delete.')
       return false
     }
+    try {
+      await api.deleteUser(String(user.apiId), activeToken)
+    } catch (error) {
+      const message = error instanceof ApiError && error.status && error.status < 500
+        ? error.message
+        : 'The server could not confirm the account deletion. Refresh the users list to check its status.'
+      showToast(message)
+      return false
+    }
+    apiUsers.value = apiUsers.value.filter((u) => u.apiId !== user.apiId)
   }
-  const idx = db.accounts.findIndex((a) => a.id === user.id)
-  if (idx !== -1) db.accounts.splice(idx, 1)
+  const email = normalizeEmail(user.email)
+  db.accounts = db.accounts.filter((a) => a.id !== user.id && normalizeEmail(a.email) !== email)
+  flushSave()
   showToast(`${user.name} was removed.`)
   return true
 }
