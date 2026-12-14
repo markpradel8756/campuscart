@@ -16,6 +16,10 @@ const { role, isAdmin, isApprovedSeller, currentAccount } = store
       <RouterLink v-else to="/" class="subbar-link">
         <AppIcon name="home" :size="14" /><span>Back to marketplace</span>
       </RouterLink>
+      <span class="v-divider" aria-hidden="true" />
+      <button type="button" class="subbar-link" @click="store.logout()">
+        <AppIcon name="logout" :size="14" /><span>Log out</span>
+      </button>
     </template>
     <template v-else>
       <ModeSwitch v-if="isApprovedSeller" />
