@@ -618,6 +618,7 @@ function logout() {
   setApiSession('', null)
   db.session = null
   filters.savedOnly = false
+  flushSave()
   push('/')
   showToast('You’re signed out.')
 }

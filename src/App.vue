@@ -13,6 +13,7 @@ import ReviewModal from './components/modals/ReviewModal.vue'
 import SimpleModals from './components/modals/SimpleModals.vue'
 import { syncLocalStateFromStorage, useMarketplace } from './composables/useMarketplace'
 import {
+  enforceSessionExpiry,
   hasApiToken,
   loadAdminApplications,
   loadAdminData,
@@ -47,6 +48,7 @@ function onStorageEvent(event: StorageEvent) {
 
 async function pollLiveAppData() {
   if (!store.apiEnabled) return
+  if (enforceSessionExpiry()) return
   const page = currentPage.value
   const signedInWithApi = hasApiToken.value
 
@@ -103,7 +105,8 @@ async function retrySession() {
   await restoreApiSession()
   const route = router.currentRoute.value
   if (store.isSignedIn.value && ['login', 'register', 'forgot-password'].includes(route.meta.page)) {
-    await router.replace(safeRedirect(route.query.redirect))
+    const fallback = store.isAdmin.value ? '/admin' : '/'
+    await router.replace(safeRedirect(route.query.redirect, fallback))
   }
 }
 

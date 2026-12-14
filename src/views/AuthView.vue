@@ -53,7 +53,7 @@ function focusFirst() {
   nextTick(() => root.value?.querySelector<HTMLInputElement>('input')?.focus())
 }
 
-const login = reactive({ email: '', password: '' })
+const login = reactive({ email: '', password: '', remember: false })
 const reg = reactive({ firstName: '', lastName: '', studentNumber: '', college: '', email: '', password: '' })
 const regVerify = reactive({
   step: 'details' as 'details' | 'verify',
@@ -183,13 +183,13 @@ async function submitLogin() {
           const profile = await api.profile(token, options)
           if (options.signal.aborted) return
           clearApiPasswordReset(email)
-          setApiSession(token, profile)
+          setApiSession(token, profile, { remember: login.remember })
           login.password = ''
           showLoginPassword.value = false
           store.finishApiLogin(profile.name, redirect.value)
         } catch {
           if (options.signal.aborted) return
-          setLocalApiSession(localProfile)
+          setLocalApiSession(localProfile, { remember: login.remember })
           login.password = ''
           showLoginPassword.value = false
           store.finishApiLogin(localProfile.name, redirect.value)
@@ -204,7 +204,7 @@ async function submitLogin() {
     const profile = await api.profile(token, options)
     if (options.signal.aborted) return
     clearApiPasswordReset(email)
-    setApiSession(token, profile)
+    setApiSession(token, profile, { remember: login.remember })
     login.password = ''
     showLoginPassword.value = false
     store.finishApiLogin(profile.name, redirect.value)
@@ -502,7 +502,13 @@ async function submitForgotReset() {
           </div>
           <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
         </div>
-        <button type="button" class="link-btn" style="align-self: flex-end" :disabled="submitting" @click="forgot">Forgot password?</button>
+        <div class="auth-options">
+          <label class="remember-check">
+            <input v-model="login.remember" type="checkbox" :disabled="submitting" />
+            <span>Keep me signed in for 7 days</span>
+          </label>
+          <button type="button" class="link-btn" :disabled="submitting" @click="forgot">Forgot password?</button>
+        </div>
         <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Signing in…' : 'Sign in' }}</button>
         <p v-if="slow" class="notice" role="status">CampusCart may still be starting up. Keep this page open while we wait.</p>
       </form>
