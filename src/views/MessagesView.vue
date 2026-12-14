@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import type { ChatMessage } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
+import { useLiveSync } from '../composables/useLiveSync'
 import { api, ApiError } from '../services/api'
 import { getApiToken } from '../composables/apiState'
 import { initialsOf } from '../data/constants'
@@ -15,11 +16,13 @@ const { currentAccount, apiStores } = store
 const draft = ref('')
 const sending = ref(false)
 const loading = ref(false)
+const hasUnreadBelow = ref(false)
 const body = ref<HTMLElement | null>(null)
 const liveMessages = ref<ChatMessage[]>([])
 
 const activeReceiverId = ref<number | null>(null)
 const activeLabel = ref('')
+let threadRequestId = 0
 
 const contacts = computed(() =>
   apiStores.value
@@ -27,26 +30,75 @@ const contacts = computed(() =>
     .map((s) => ({ id: s.ownerId, name: s.name, subtitle: s.ownerName || 'Campus seller' })),
 )
 
-async function loadThread(otherId: number) {
+function isNearBottom(): boolean {
+  const el = body.value
+  if (!el) return true
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
+
+function scrollToBottom(smooth = false) {
+  hasUnreadBelow.value = false
+  const el = body.value
+  if (!el) return
+  el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+}
+
+function onChatScroll() {
+  if (hasUnreadBelow.value && isNearBottom()) {
+    hasUnreadBelow.value = false
+  }
+}
+
+async function loadThread(otherId: number, options: { silent?: boolean; forceScroll?: boolean } = {}) {
   const token = getApiToken()
   const myId = currentAccount.value?.apiId ?? 0
   if (!token || !otherId) return
-  loading.value = true
+
+  const reqId = ++threadRequestId
+  const wasNearBottom = isNearBottom()
+  const prevScrollTop = body.value?.scrollTop ?? 0
+  const prevCount = liveMessages.value.length
+  const prevLastId = liveMessages.value[liveMessages.value.length - 1]?.id
+
+  if (!options.silent) {
+    loading.value = true
+    hasUnreadBelow.value = false
+  }
+
   try {
-    liveMessages.value = await api.getConversation(token, otherId, myId)
+    const incoming = await api.getConversation(token, otherId, myId)
+    if (reqId !== threadRequestId || activeReceiverId.value !== otherId) return
+
+    const incomingLastId = incoming[incoming.length - 1]?.id
+    const changed = incoming.length !== prevCount || incomingLastId !== prevLastId
+    if (options.silent && !changed) return
+
+    liveMessages.value = incoming
     await nextTick()
-    body.value?.scrollTo({ top: body.value.scrollHeight })
+
+    if (!options.silent || options.forceScroll || wasNearBottom) {
+      scrollToBottom(Boolean(options.forceScroll))
+    } else if (body.value) {
+      body.value.scrollTop = prevScrollTop
+      if (incoming.length > prevCount) hasUnreadBelow.value = true
+    }
   } catch {
-    liveMessages.value = []
+    if (!options.silent && reqId === threadRequestId) {
+      liveMessages.value = []
+    }
   } finally {
-    loading.value = false
+    if (!options.silent && reqId === threadRequestId) {
+      loading.value = false
+    }
   }
 }
 
 function selectContact(id: number, name: string) {
+  const isSwitch = activeReceiverId.value !== id
   activeReceiverId.value = id
   activeLabel.value = name
-  void loadThread(id)
+  if (isSwitch) liveMessages.value = []
+  void loadThread(id, { silent: !isSwitch })
 }
 
 function initFromQuery() {
@@ -67,6 +119,20 @@ onMounted(async () => {
 
 watch(() => route.query.to, initFromQuery)
 
+// Fast silent background polling (2.5s) for active chat threads; cleans up automatically on unmount.
+useLiveSync(
+  async () => {
+    if (activeReceiverId.value && getApiToken()) {
+      await loadThread(activeReceiverId.value, { silent: true })
+    }
+  },
+  2500,
+  {
+    minFocusGapMs: 1000,
+    enabled: () => Boolean(activeReceiverId.value && getApiToken()),
+  },
+)
+
 const displayedMessages = computed(() =>
   activeReceiverId.value ? liveMessages.value : store.messages.value,
 )
@@ -80,7 +146,7 @@ async function send() {
     try {
       await api.sendMessage(token, activeReceiverId.value, text)
       draft.value = ''
-      await loadThread(activeReceiverId.value)
+      await loadThread(activeReceiverId.value, { silent: true, forceScroll: true })
     } catch (error) {
       store.showToast(error instanceof ApiError ? error.message : 'Could not send message.')
     } finally {
@@ -91,7 +157,7 @@ async function send() {
   store.sendMessage(text)
   draft.value = ''
   await nextTick()
-  body.value?.scrollTo({ top: body.value.scrollHeight, behavior: 'smooth' })
+  scrollToBottom(true)
 }
 </script>
 
@@ -136,13 +202,18 @@ async function send() {
             <small>Campus marketplace · Pickup questions</small>
           </div>
         </header>
-        <div ref="body" class="chat-body" aria-live="polite">
-          <p v-if="loading" class="mini-empty">Loading messages…</p>
-          <p v-else-if="!displayedMessages.length" class="mini-empty">No messages yet. Say hi to coordinate pickup!</p>
-          <div v-for="m in displayedMessages" :key="m.id" class="bubble" :class="{ me: m.fromMe }">
-            {{ m.text }}
-            <small v-if="m.time">{{ m.time }}</small>
+        <div class="chat-body-wrap">
+          <div ref="body" class="chat-body" aria-live="polite" @scroll.passive="onChatScroll">
+            <p v-if="loading && !displayedMessages.length" class="mini-empty">Loading messages…</p>
+            <p v-else-if="!displayedMessages.length" class="mini-empty">No messages yet. Say hi to coordinate pickup!</p>
+            <div v-for="m in displayedMessages" :key="m.id" class="bubble" :class="{ me: m.fromMe }">
+              {{ m.text }}
+              <small v-if="m.time">{{ m.time }}</small>
+            </div>
           </div>
+          <button v-if="hasUnreadBelow" type="button" class="chat-new-pill" @click="scrollToBottom(true)">
+            New messages ↓
+          </button>
         </div>
         <form class="chat-form" @submit.prevent="send">
           <label class="sr-only" for="chat-input">Message</label>

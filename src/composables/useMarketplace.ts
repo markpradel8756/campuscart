@@ -21,7 +21,7 @@ import type {
   VendorApplication,
 } from '../types'
 import { CAMPUSES, DEPARTMENTS, createUserData } from '../data/constants'
-import { loadState, saveState } from './persistence'
+import { STORAGE_KEY, loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
 import { api, ApiError, apiEnabled } from '../services/api'
 import {
@@ -413,22 +413,50 @@ const unconfirmedPendingApplication = computed(() => {
     && apiProfile.value?.sellerStatus !== 'pending'
 })
 
-// ── Persistence ──────────────────────────────────────────────
+// ── Persistence & cross-tab sync ─────────────────────────────
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+let suppressSave = false
 function flushSave() {
   clearTimeout(saveTimer)
   saveTimer = undefined
+  if (suppressSave) return
   storageWorking.value = saveState(db)
 }
 watch(
   db,
   () => {
+    if (suppressSave) return
     clearTimeout(saveTimer)
     saveTimer = setTimeout(flushSave, 120)
   },
   { deep: true },
 )
 window.addEventListener('pagehide', () => saveTimer !== undefined && flushSave())
+
+export function syncLocalStateFromStorage(key: string | null) {
+  if (key !== null && key !== STORAGE_KEY) return
+  const fresh = loadState().state
+  suppressSave = true
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  try {
+    db.products = fresh.products
+    db.orders = fresh.orders
+    db.reports = fresh.reports
+    db.vendors = fresh.vendors
+    db.reviews = fresh.reviews
+    db.accounts = fresh.accounts
+    db.userData = fresh.userData
+    if (!apiEnabled && db.session && !fresh.accounts.some((a) => a.id === db.session?.accountId)) {
+      db.session = null
+    }
+    if (apiEnabled && apiProfile.value) syncApiAccount(apiProfile.value)
+  } finally {
+    void nextTick(() => {
+      suppressSave = false
+    })
+  }
+}
 
 // ── Feedback ─────────────────────────────────────────────────
 function showToast(message: string) {
@@ -791,6 +819,8 @@ async function placeOrder(payment: string, location: string, time: string, gcash
         apiMyOrders.value = [created, ...apiMyOrders.value.filter((o) => o.id !== created.id)]
         userData.value.cart.splice(0)
         void loadBuyerData()
+        void loadCatalog(true, true)
+        if (isApprovedSeller.value) void loadSellerData()
         void Promise.resolve(replace('/orders')).then(() => openModal('order-success', { order: created }))
         return [created]
       }
@@ -871,6 +901,10 @@ async function setOrderStatus(order: Order, status: OrderStatus, message: string
   const note = STATUS_NOTES[status]
   if (note && order.buyerId !== currentAccount.value?.id) notify(order.buyerId, `Your order ${order.id} ${note}`, 'orders')
   flushSave()
+  if (apiEnabled && activeToken) {
+    void loadBuyerData()
+    if (isApprovedSeller.value) void loadSellerData()
+  }
   showToast(message)
 }
 
@@ -900,6 +934,10 @@ async function confirmOrder(order: Order, actor: 'buyer' | 'seller') {
     notify(order.buyerId, `Your order ${order.id} handover was confirmed by the seller.`, 'orders')
   }
   flushSave()
+  if (apiEnabled && activeToken) {
+    void loadBuyerData()
+    if (isApprovedSeller.value) void loadSellerData()
+  }
   showToast(
     actor === 'seller'
       ? `Handover confirmed for order ${order.id}. The buyer has been notified.`
@@ -1061,7 +1099,7 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
       flushSave()
       if (getApiToken() === activeToken) {
         showToast(`${app.name} was approved.`)
-        await Promise.allSettled([loadAdminApplications(true), loadAdminData(true)])
+        await Promise.allSettled([loadAdminApplications(true, true), loadAdminData(true, true)])
       }
     } catch (error) {
       showToast(error instanceof ApiError ? error.message : 'Could not approve application.')
@@ -1207,7 +1245,7 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
         apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
         apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
       }
-      void loadCatalog(true)
+      void loadCatalog(true, true)
       void loadSellerData()
       showToast('Your listing is now live on CampusCart.')
       return true
@@ -1258,6 +1296,9 @@ async function deleteProduct(product: Product) {
       await api.deleteProduct(activeToken, product.id)
       apiProducts.value = apiProducts.value.filter((p) => p.id !== product.id)
       apiMyProducts.value = apiMyProducts.value.filter((p) => p.id !== product.id)
+      void loadCatalog(true, true)
+      if (isApprovedSeller.value) void loadSellerData()
+      if (isAdmin.value) void loadAdminData(true, true)
       showToast(`${product.name} was deleted.`)
       return
     } catch (error) {
@@ -1295,13 +1336,16 @@ async function setReportStatus(report: ProductReport, status: ReportStatus) {
   if (apiEnabled && activeToken && report.fromApi && status === 'Resolved') {
     try {
       await api.resolveReport(activeToken, report.id)
-      void loadAdminData(true)
+      void loadAdminData(true, true)
     } catch (error) {
       showToast(error instanceof ApiError ? error.message : 'Could not resolve report.')
       return
     }
   }
   report.status = status
+  if (apiReports.value.some((r) => r.id === report.id)) {
+    apiReports.value = apiReports.value.map((r) => (r.id === report.id ? { ...r, status } : r))
+  }
   showToast(status === 'Resolved' ? 'Report resolved.' : 'Report marked under review.')
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 import { CATEGORIES, IMAGE_FALLBACK, PICKUP_LOCATIONS, STORE_TYPES, onImageError, readImageFile } from '../data/constants'
@@ -52,17 +52,8 @@ async function checkStatus(manual = false) {
   }
 }
 
-function onWindowFocus() {
-  if (status.value === 'pending') void checkStatus(false)
-}
-
 onMounted(() => {
   if (!isGuest.value && !isAdmin.value) void checkStatus(false)
-  window.addEventListener('focus', onWindowFocus)
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('focus', onWindowFocus)
 })
 
 const categories = CATEGORIES.filter((c) => c.name !== 'All items').map((c) => c.name)

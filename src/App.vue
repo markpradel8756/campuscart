@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Page } from './types'
 import AppHeader from './components/AppHeader.vue'
@@ -11,8 +11,20 @@ import ReportModal from './components/modals/ReportModal.vue'
 import ProductEditorModal from './components/modals/ProductEditorModal.vue'
 import ReviewModal from './components/modals/ReviewModal.vue'
 import SimpleModals from './components/modals/SimpleModals.vue'
-import { useMarketplace } from './composables/useMarketplace'
-import { loadCatalog, restoreApiSession, sessionStatus } from './composables/apiState'
+import { syncLocalStateFromStorage, useMarketplace } from './composables/useMarketplace'
+import {
+  hasApiToken,
+  loadAdminApplications,
+  loadAdminData,
+  loadBuyerData,
+  loadCatalog,
+  loadSellerData,
+  refreshAccountStatus,
+  restoreApiSession,
+  sessionStatus,
+  syncApiStateFromStorage,
+} from './composables/apiState'
+import { useLiveSync } from './composables/useLiveSync'
 import { SIDEBAR_NAV } from './data/navigation'
 import { safeRedirect } from './router/paths'
 
@@ -27,11 +39,64 @@ const sidebarCounts = computed<Partial<Record<Page, number>>>(() =>
     : { orders: pendingOrders.value },
 )
 const activePage = computed(() => currentPage.value as Page)
+
+function onStorageEvent(event: StorageEvent) {
+  syncApiStateFromStorage(event.key)
+  syncLocalStateFromStorage(event.key)
+}
+
+async function pollLiveAppData() {
+  if (!store.apiEnabled) return
+  const page = currentPage.value
+  const signedInWithApi = hasApiToken.value
+
+  // Public catalog refresh when viewing storefront/product screens
+  if (page === 'marketplace' || page === 'product' || page === 'cart' || page === 'checkout') {
+    void loadCatalog(true, true)
+  }
+
+  if (!signedInWithApi) return
+
+  // Admin workspace: keep users, seller applications, reports, products, and orders fresh silently
+  if (role.value === 'Admin') {
+    await Promise.allSettled([
+      loadAdminData(true, true),
+      loadAdminApplications(true, true),
+      ...(page === 'orders' ? [loadBuyerData()] : []),
+    ])
+    return
+  }
+
+  // Seller workspace: keep store orders, confirmations, products, reviews, payouts, and profile fresh silently
+  if (role.value === 'Seller') {
+    await loadSellerData()
+    return
+  }
+
+  // Buyer / Sell / Orders / Notifications / Profile: keep orders, confirmations, application status, and notifications fresh
+  if (page === 'sell' || page === 'profile') {
+    await refreshAccountStatus()
+  } else {
+    await loadBuyerData()
+  }
+}
+
+// Silent background polling every 6 seconds for live orders, applications, admin queues, and catalog
+useLiveSync(pollLiveAppData, 6000, {
+  minFocusGapMs: 1500,
+  enabled: () => store.apiEnabled,
+})
+
 onMounted(() => {
+  window.addEventListener('storage', onStorageEvent)
   if (store.apiEnabled) {
     void loadCatalog()
     void restoreApiSession()
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('storage', onStorageEvent)
 })
 
 async function retrySession() {

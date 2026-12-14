@@ -527,7 +527,14 @@ a { color: inherit; }
 .chat-head .avatar { width: 38px; height: 38px; font-size: 12px; }
 .chat-head strong { font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .chat-head small { font-size: 11.5px; color: var(--muted); }
+.chat-body-wrap { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .chat-body { flex: 1; padding: 20px 18px; display: flex; flex-direction: column; gap: 12px; background: var(--canvas); overflow-y: auto; max-height: 460px; }
+.chat-new-pill {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2;
+  padding: 6px 14px; border-radius: 999px; background: var(--green); color: #fff;
+  font-size: 12px; font-weight: 600; box-shadow: 0 8px 20px -10px rgba(16, 60, 34, .65);
+}
+.chat-new-pill:hover { background: var(--dark); }
 .bubble { max-width: min(420px, 82%); padding: 10px 14px; border-radius: 14px 14px 14px 4px; background: #fff; border: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
 .bubble small { display: block; margin-top: 4px; font-size: 10.5px; color: var(--muted); }
 .bubble.me { align-self: flex-end; background: var(--badge); border-color: #cfe7d6; border-radius: 14px 14px 4px 14px; color: var(--dark); }

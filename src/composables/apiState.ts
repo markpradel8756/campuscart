@@ -353,133 +353,187 @@ export function mergeProductImages(products: Product[]): Product[] {
   })
 }
 
-export async function loadCatalog(force = false) {
-  if (!apiEnabled) return
-  if (!force && (catalogStatus.value === 'loading' || catalogStatus.value === 'ready')) return
+let catalogInFlight: Promise<void> | undefined
+
+export function loadCatalog(force = false, silent = false): Promise<void> {
+  if (!apiEnabled) return Promise.resolve()
+  if (!force && (catalogStatus.value === 'loading' || catalogStatus.value === 'ready')) return Promise.resolve()
+  if (catalogInFlight) return catalogInFlight
+
   const hadProducts = apiProducts.value.length > 0
-  if (!hadProducts) catalogStatus.value = 'loading'
-  catalogSlow.value = false
-  catalogError.value = ''
-  try {
-    const [prods, cats, stores] = await Promise.all([
-      api.listProducts(() => { catalogSlow.value = true }),
-      api.listCategories().catch(() => [] as ApiCategory[]),
-      api.listStores().catch(() => [] as ApiStore[]),
-    ])
-    apiProducts.value = mergeProductImages(prods)
-    if (cats.length) apiCategories.value = cats
-    if (stores.length) apiStores.value = stores
-    catalogStatus.value = 'ready'
-  } catch (error) {
-    catalogError.value = error instanceof ApiError ? error.message : 'Could not load products. Please try again.'
-    if (!hadProducts) catalogStatus.value = 'error'
+  if (!silent && !hadProducts) catalogStatus.value = 'loading'
+  if (!silent) {
+    catalogSlow.value = false
+    catalogError.value = ''
   }
+
+  catalogInFlight = (async () => {
+    try {
+      const [prods, cats, stores] = await Promise.all([
+        api.listProducts(silent ? undefined : () => { catalogSlow.value = true }),
+        api.listCategories().catch(() => [] as ApiCategory[]),
+        api.listStores().catch(() => [] as ApiStore[]),
+      ])
+      apiProducts.value = mergeProductImages(prods)
+      if (cats.length) apiCategories.value = cats
+      if (stores.length) apiStores.value = stores
+      catalogStatus.value = 'ready'
+      catalogError.value = ''
+    } catch (error) {
+      if (!silent && !hadProducts) {
+        catalogError.value = error instanceof ApiError ? error.message : 'Could not load products. Please try again.'
+        catalogStatus.value = 'error'
+      }
+    }
+  })().finally(() => {
+    catalogInFlight = undefined
+  })
+
+  return catalogInFlight
 }
 
-export async function loadAdminApplications(force = false) {
+let applicationsInFlight: Promise<void> | undefined
+
+export function loadAdminApplications(force = false, silent = false): Promise<void> {
   const activeToken = getApiToken()
-  if (!apiEnabled || !activeToken || !apiProfile.value?.isAdmin) return
-  if (!force && adminApplicationsStatus.value === 'loading') return
+  if (!apiEnabled || !activeToken || !apiProfile.value?.isAdmin) return Promise.resolve()
+  if (!force && adminApplicationsStatus.value === 'loading') return Promise.resolve()
+  if (silent && applicationsInFlight) return applicationsInFlight
 
   const requestId = ++applicationsRequestId
-  adminApplicationsStatus.value = 'loading'
-  adminApplicationsError.value = ''
-  try {
-    const applications = (await api.listApplications(activeToken)).filter((app) => !isUserRemoved(undefined, app.email))
-    if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
-    const latestIdByEmail = new Map<string, number>()
-    for (const app of applications) {
-      const email = app.email.trim().toLowerCase()
-      if (!email) continue
-      const prev = latestIdByEmail.get(email) ?? 0
-      if (app.id > prev) latestIdByEmail.set(email, app.id)
-    }
-    apiApplications.value = applications.map((app) => {
-      const email = app.email.trim().toLowerCase()
-      const isLatestForEmail = !email || latestIdByEmail.get(email) === app.id
-      if (app.status === 'Approved') {
-        clearRejectedApplication(app.email, app.id)
-        recordApprovedApplication(app)
-        return app
-      }
-      if (app.status === 'Rejected') {
-        if (isLatestForEmail) recordRejectedApplication({ id: app.id, email: app.email, name: app.name })
-        return app
-      }
-      if (isApplicationIdRejected(app.id)) {
-        return { ...app, status: 'Rejected' as const }
-      }
-      return app
-    })
-    adminApplicationsStatus.value = 'ready'
-  } catch (error) {
-    if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      apiApplications.value = []
-    }
-    adminApplicationsError.value = error instanceof Error ? error.message : 'Please try again.'
-    adminApplicationsStatus.value = 'error'
+  const hadData = apiApplications.value.length > 0 || adminApplicationsStatus.value === 'ready'
+  if (!silent) {
+    adminApplicationsStatus.value = 'loading'
+    adminApplicationsError.value = ''
   }
+
+  const run = (async () => {
+    try {
+      const applications = (await api.listApplications(activeToken)).filter((app) => !isUserRemoved(undefined, app.email))
+      if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
+      const latestIdByEmail = new Map<string, number>()
+      for (const app of applications) {
+        const email = app.email.trim().toLowerCase()
+        if (!email) continue
+        const prev = latestIdByEmail.get(email) ?? 0
+        if (app.id > prev) latestIdByEmail.set(email, app.id)
+      }
+      apiApplications.value = applications.map((app) => {
+        const email = app.email.trim().toLowerCase()
+        const isLatestForEmail = !email || latestIdByEmail.get(email) === app.id
+        if (app.status === 'Approved') {
+          clearRejectedApplication(app.email, app.id)
+          recordApprovedApplication(app)
+          return app
+        }
+        if (app.status === 'Rejected') {
+          if (isLatestForEmail) recordRejectedApplication({ id: app.id, email: app.email, name: app.name })
+          return app
+        }
+        if (isApplicationIdRejected(app.id)) {
+          return { ...app, status: 'Rejected' as const }
+        }
+        return app
+      })
+      adminApplicationsStatus.value = 'ready'
+      adminApplicationsError.value = ''
+    } catch (error) {
+      if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        apiApplications.value = []
+      }
+      if (!silent || !hadData) {
+        adminApplicationsError.value = error instanceof Error ? error.message : 'Please try again.'
+        adminApplicationsStatus.value = 'error'
+      }
+    }
+  })().finally(() => {
+    if (applicationsInFlight === run) applicationsInFlight = undefined
+  })
+
+  applicationsInFlight = run
+  return run
 }
 
-export async function loadAdminData(force = false) {
+let adminDataInFlight: Promise<void> | undefined
+
+export function loadAdminData(force = false, silent = false): Promise<void> {
   const activeToken = getApiToken()
-  if (!apiEnabled || !activeToken) return
-  void loadAdminApplications()
-  if (!force && adminDataStatus.value === 'loading') return
-  adminDataStatus.value = 'loading'
-  adminDataError.value = ''
-  try {
-    const [usersRes, reportsRes, storesRes, productsRes] = await Promise.allSettled([
-      api.listUsers(activeToken),
-      api.listReports(activeToken),
-      api.listStores(),
-      api.listProducts(),
-    ])
+  if (!apiEnabled || !activeToken) return Promise.resolve()
+  void loadAdminApplications(force, silent)
+  if (!force && adminDataStatus.value === 'loading') return Promise.resolve()
+  if (silent && adminDataInFlight) return adminDataInFlight
 
-    const errors: string[] = []
-    if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value.filter((u) => !isUserRemoved(u.apiId, u.email))
-    else errors.push(usersRes.reason instanceof Error ? usersRes.reason.message : 'Could not load users.')
-
-    if (reportsRes.status === 'fulfilled') apiReports.value = reportsRes.value
-    else errors.push(reportsRes.reason instanceof Error ? reportsRes.reason.message : 'Could not load reports.')
-
-    if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
-    if (productsRes.status === 'fulfilled') {
-      apiProducts.value = mergeProductImages(productsRes.value)
-      catalogStatus.value = 'ready'
-    }
-
-    // Attach owned store names, colleges, and cached Student IDs to users list
-    if (apiUsers.value.length && apiStores.value.length) {
-      const storeByOwner = new Map(apiStores.value.map((s) => [s.ownerId, s]))
-      apiUsers.value = apiUsers.value.map((u) => {
-        const owned = u.apiId ? storeByOwner.get(u.apiId) : undefined
-        const college = readApiCollege(u.email)
-        const studentNumber = u.studentNumber || readApiStudentNumber(u.email)
-        return {
-          ...u,
-          studentNumber,
-          college: college ?? u.college,
-          storeId: owned?.id ?? u.storeId,
-          storeName: owned?.name || u.storeName,
-          sellerStatus: owned ? 'approved' : u.sellerStatus,
-        }
-      })
-    } else if (apiUsers.value.length) {
-      apiUsers.value = apiUsers.value.map((u) => ({
-        ...u,
-        studentNumber: u.studentNumber || readApiStudentNumber(u.email),
-        college: readApiCollege(u.email) ?? u.college,
-      }))
-    }
-
-    adminDataError.value = errors.join(' ')
-    adminDataStatus.value = errors.length && !apiUsers.value.length ? 'error' : 'ready'
-  } catch (error) {
-    adminDataError.value = error instanceof Error ? error.message : 'Could not load admin data.'
-    adminDataStatus.value = 'error'
+  const hadData = apiUsers.value.length > 0 || adminDataStatus.value === 'ready'
+  if (!silent) {
+    adminDataStatus.value = 'loading'
+    adminDataError.value = ''
   }
+
+  const run = (async () => {
+    try {
+      const [usersRes, reportsRes, storesRes, productsRes] = await Promise.allSettled([
+        api.listUsers(activeToken),
+        api.listReports(activeToken),
+        api.listStores(),
+        api.listProducts(),
+      ])
+
+      if (activeToken !== getApiToken()) return
+
+      const errors: string[] = []
+      if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value.filter((u) => !isUserRemoved(u.apiId, u.email))
+      else errors.push(usersRes.reason instanceof Error ? usersRes.reason.message : 'Could not load users.')
+
+      if (reportsRes.status === 'fulfilled') apiReports.value = reportsRes.value
+      else errors.push(reportsRes.reason instanceof Error ? reportsRes.reason.message : 'Could not load reports.')
+
+      if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
+      if (productsRes.status === 'fulfilled') {
+        apiProducts.value = mergeProductImages(productsRes.value)
+        catalogStatus.value = 'ready'
+      }
+
+      // Attach owned store names, colleges, and cached Student IDs to users list
+      if (apiUsers.value.length && apiStores.value.length) {
+        const storeByOwner = new Map(apiStores.value.map((s) => [s.ownerId, s]))
+        apiUsers.value = apiUsers.value.map((u) => {
+          const owned = u.apiId ? storeByOwner.get(u.apiId) : undefined
+          const college = readApiCollege(u.email)
+          const studentNumber = u.studentNumber || readApiStudentNumber(u.email)
+          return {
+            ...u,
+            studentNumber,
+            college: college ?? u.college,
+            storeId: owned?.id ?? u.storeId,
+            storeName: owned?.name || u.storeName,
+            sellerStatus: owned ? 'approved' : u.sellerStatus,
+          }
+        })
+      } else if (apiUsers.value.length) {
+        apiUsers.value = apiUsers.value.map((u) => ({
+          ...u,
+          studentNumber: u.studentNumber || readApiStudentNumber(u.email),
+          college: readApiCollege(u.email) ?? u.college,
+        }))
+      }
+
+      if (!silent || !hadData || !errors.length) {
+        adminDataError.value = errors.join(' ')
+        adminDataStatus.value = errors.length && !apiUsers.value.length ? 'error' : 'ready'
+      }
+    } catch (error) {
+      if (!silent || !hadData) {
+        adminDataError.value = error instanceof Error ? error.message : 'Could not load admin data.'
+        adminDataStatus.value = 'error'
+      }
+    }
+  })().finally(() => {
+    if (adminDataInFlight === run) adminDataInFlight = undefined
+  })
+
+  adminDataInFlight = run
+  return run
 }
 
 let statusRefresh: Promise<void> | undefined
@@ -676,35 +730,147 @@ export async function ensureSellerStore(preferredName?: string): Promise<ApiStor
   return storeProvisioning
 }
 
-export async function loadBuyerData() {
+let buyerDataInFlight: Promise<void> | undefined
+
+export function loadBuyerData(): Promise<void> {
   const activeToken = getApiToken()
-  if (!apiEnabled || !activeToken) return
+  if (!apiEnabled || !activeToken) return Promise.resolve()
+  if (buyerDataInFlight) return buyerDataInFlight
+
+  const savedToken = activeToken
   const buyerId = apiProfile.value ? `api-${apiProfile.value.id}` : ''
-  const [ordersRes] = await Promise.allSettled([
-    api.getMyOrders(activeToken, buyerId),
-    refreshAccountStatus(),
-  ])
-  if (ordersRes.status === 'fulfilled') apiMyOrders.value = mergeOrderOverrides(ordersRes.value)
+  buyerDataInFlight = (async () => {
+    const [ordersRes] = await Promise.allSettled([
+      api.getMyOrders(savedToken, buyerId),
+      refreshAccountStatus(),
+    ])
+    if (savedToken !== getApiToken()) return
+    if (ordersRes.status === 'fulfilled') apiMyOrders.value = mergeOrderOverrides(ordersRes.value)
+  })().finally(() => {
+    buyerDataInFlight = undefined
+  })
+
+  return buyerDataInFlight
 }
 
-export async function loadSellerData() {
+let sellerDataInFlight: Promise<void> | undefined
+
+export function loadSellerData(): Promise<void> {
   const activeToken = getApiToken()
-  if (!apiEnabled || !activeToken) return
-  if (apiProfile.value?.isSeller && !apiProfile.value.storeId) {
-    await ensureSellerStore().catch(() => null)
+  if (!apiEnabled || !activeToken) return Promise.resolve()
+  if (sellerDataInFlight) return sellerDataInFlight
+
+  const savedToken = activeToken
+  sellerDataInFlight = (async () => {
+    if (apiProfile.value?.isSeller && !apiProfile.value.storeId) {
+      await ensureSellerStore().catch(() => null)
+    }
+    const [myProdsRes, storeOrdersRes, payoutsRes, reviewsRes, catsRes] = await Promise.allSettled([
+      api.listMyProducts(savedToken),
+      api.getStoreOrders(savedToken),
+      api.getPayouts(savedToken),
+      api.getStoreReviews(savedToken),
+      api.listCategories(),
+      refreshAccountStatus(),
+    ])
+    if (savedToken !== getApiToken()) return
+    if (myProdsRes.status === 'fulfilled') apiMyProducts.value = mergeProductImages(myProdsRes.value)
+    if (storeOrdersRes.status === 'fulfilled') apiStoreOrders.value = mergeOrderOverrides(storeOrdersRes.value)
+    if (payoutsRes.status === 'fulfilled') apiPayouts.value = payoutsRes.value
+    if (reviewsRes.status === 'fulfilled') apiStoreReviews.value = reviewsRes.value
+    if (catsRes.status === 'fulfilled' && catsRes.value.length) apiCategories.value = catsRes.value
+  })().finally(() => {
+    sellerDataInFlight = undefined
+  })
+
+  return sellerDataInFlight
+}
+
+/**
+ * Syncs reactive API state immediately when another browser tab updates shared localStorage keys.
+ */
+export function syncApiStateFromStorage(key: string | null) {
+  if (key === null || key === rejectedAppsKey) {
+    rejectedAppsVersion.value++
+    if (apiApplications.value.length) {
+      apiApplications.value = apiApplications.value.map((app) =>
+        app.status === 'Pending' && isApplicationIdRejected(app.id) ? { ...app, status: 'Rejected' } : app,
+      )
+    }
+    if (apiProfile.value && !apiProfile.value.isSeller) {
+      const rejected = getRejectedApplicationForEmail(apiProfile.value.email)
+      if (rejected && apiProfile.value.sellerStatus !== 'rejected') {
+        apiProfile.value = { ...apiProfile.value, sellerStatus: 'rejected' }
+      }
+    }
   }
-  const [myProdsRes, storeOrdersRes, payoutsRes, reviewsRes, catsRes] = await Promise.allSettled([
-    api.listMyProducts(activeToken),
-    api.getStoreOrders(activeToken),
-    api.getPayouts(activeToken),
-    api.getStoreReviews(activeToken),
-    api.listCategories(),
-  ])
-  if (myProdsRes.status === 'fulfilled') apiMyProducts.value = mergeProductImages(myProdsRes.value)
-  if (storeOrdersRes.status === 'fulfilled') apiStoreOrders.value = mergeOrderOverrides(storeOrdersRes.value)
-  if (payoutsRes.status === 'fulfilled') apiPayouts.value = payoutsRes.value
-  if (reviewsRes.status === 'fulfilled') apiStoreReviews.value = reviewsRes.value
-  if (catsRes.status === 'fulfilled' && catsRes.value.length) apiCategories.value = catsRes.value
+
+  if (key === null || key === approvedAppsKey) {
+    approvedAppsVersion.value++
+    if (apiProfile.value) {
+      const email = normalizeEmail(apiProfile.value.email)
+      const approved = getSavedApprovedApplications().find((app) => normalizeEmail(app.email) === email)
+      if (approved && apiProfile.value.sellerStatus !== 'approved') {
+        apiProfile.value = {
+          ...apiProfile.value,
+          isSeller: true,
+          sellerStatus: 'approved',
+          storeName: apiProfile.value.storeName || approved.name,
+        }
+      }
+    }
+  }
+
+  if (key === null || key === orderUpdatesKey) {
+    if (apiMyOrders.value.length) apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)
+    if (apiStoreOrders.value.length) apiStoreOrders.value = mergeOrderOverrides(apiStoreOrders.value)
+  }
+
+  if (key === null || key === productImagesKey) {
+    if (apiProducts.value.length) apiProducts.value = mergeProductImages(apiProducts.value)
+    if (apiMyProducts.value.length) apiMyProducts.value = mergeProductImages(apiMyProducts.value)
+  }
+
+  if (key === null || key === removedUsersKey) {
+    if (apiUsers.value.length) {
+      apiUsers.value = apiUsers.value.filter((u) => !isUserRemoved(u.apiId, u.email))
+    }
+    if (apiApplications.value.length) {
+      apiApplications.value = apiApplications.value.filter((app) => !isUserRemoved(undefined, app.email))
+    }
+  }
+
+  if (
+    apiProfile.value &&
+    (key === null ||
+      key === profileKey(apiProfile.value.email) ||
+      key === collegeKey(apiProfile.value.email) ||
+      key === studentNumberKey(apiProfile.value.email))
+  ) {
+    const cached = readApiProfileCache(apiProfile.value.email)
+    const nextCollege = readApiCollege(apiProfile.value.email) ?? apiProfile.value.college
+    const nextStudentNumber = cached?.studentNumber || readApiStudentNumber(apiProfile.value.email) || apiProfile.value.studentNumber
+    const nextSellerStatus = cached?.sellerStatus ?? apiProfile.value.sellerStatus
+    const nextStoreName = cached?.storeName || apiProfile.value.storeName
+    const nextStoreId = cached?.storeId ?? apiProfile.value.storeId
+    if (
+      nextCollege !== apiProfile.value.college ||
+      nextStudentNumber !== apiProfile.value.studentNumber ||
+      nextSellerStatus !== apiProfile.value.sellerStatus ||
+      nextStoreName !== apiProfile.value.storeName ||
+      nextStoreId !== apiProfile.value.storeId
+    ) {
+      apiProfile.value = {
+        ...apiProfile.value,
+        college: nextCollege,
+        studentNumber: nextStudentNumber,
+        sellerStatus: nextSellerStatus,
+        isSeller: nextSellerStatus === 'approved',
+        storeName: nextStoreName,
+        storeId: nextStoreId,
+      }
+    }
+  }
 }
 
 const tokenKey = 'campuscart-api-token'
