@@ -1,4 +1,5 @@
 import type { UserData } from '../types'
+import { BROWSE_CATEGORIES } from './categories'
 
 export const money = (value: number) => `₱${value.toLocaleString('en-PH')}`
 
@@ -177,15 +178,7 @@ export async function compressDataUrlForSync(dataUrl: string, maxChars: number):
   })
 }
 
-export const CATEGORIES = [
-  { name: 'All items', icon: 'grid' },
-  { name: 'Books & Notes', icon: 'book' },
-  { name: 'Electronics', icon: 'headphones' },
-  { name: 'Fashion & Accessories', icon: 'shirt' },
-  { name: 'School Supplies', icon: 'pencil' },
-  { name: 'Dorm Essentials', icon: 'lamp' },
-  { name: 'Others', icon: 'more' },
-] as const
+export const CATEGORIES = BROWSE_CATEGORIES
 
 export const CONDITIONS = ['Brand new', 'Like new', 'Good'] as const
 

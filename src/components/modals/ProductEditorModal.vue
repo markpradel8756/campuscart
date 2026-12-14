@@ -4,7 +4,6 @@ import BaseModal from '../BaseModal.vue'
 import AppIcon from '../AppIcon.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
 import {
-  CATEGORIES,
   CONDITIONS,
   IMAGE_FALLBACK,
   MAX_PRODUCT_IMAGES,
@@ -13,6 +12,11 @@ import {
   productImagesOf,
   readImageFile,
 } from '../../data/constants'
+import {
+  PRODUCT_CATEGORY_NAMES,
+  normalizeCategory,
+  resolveServerCategoryId,
+} from '../../data/categories'
 import { checkProductSafety, type ModerationResult } from '../../data/moderation'
 
 const store = useMarketplace()
@@ -20,11 +24,7 @@ const { modal, apiCategories, isCurrentSellerSuspended, currentSellerSuspension 
 const open = computed(() => modal.name === 'product-editor')
 const editing = computed(() => modal.product)
 
-const categoryOptions = computed(() =>
-  apiCategories.value.length
-    ? apiCategories.value
-    : CATEGORIES.filter((c) => c.name !== 'All items').map((c, i) => ({ id: i + 1, name: c.name })),
-)
+const categoryOptions = PRODUCT_CATEGORY_NAMES
 
 const form = reactive({
   name: '',
@@ -52,7 +52,7 @@ watch(open, (o) => {
   uploadingImage.value = false
   saving.value = false
   const p = modal.product
-  const defaultCat = categoryOptions.value[0]?.name ?? 'Books'
+  const defaultCat = categoryOptions[0]!
   Object.assign(
     form,
     p
@@ -61,7 +61,7 @@ watch(open, (o) => {
           description: p.description ?? '',
           price: p.price,
           stock: Number.isFinite(p.stock) ? Math.max(0, Math.floor(p.stock)) : 0,
-          category: p.category || defaultCat,
+          category: normalizeCategory(p.category),
           condition: p.condition || 'Like new',
           images: productImagesOf(p),
         }
@@ -75,13 +75,6 @@ watch(open, (o) => {
           images: [],
         },
   )
-})
-
-watch(categoryOptions, (opts) => {
-  if (!open.value || !opts.length) return
-  if (!opts.some((c) => c.name === form.category)) {
-    form.category = opts[0]!.name
-  }
 })
 
 function clearImageError() {
@@ -232,7 +225,8 @@ async function save() {
   }
 
   safetyAlert.value = null
-  const catObj = categoryOptions.value.find((c) => c.name === form.category)
+  const canonicalCategory = normalizeCategory(form.category)
+  const serverCategoryId = resolveServerCategoryId(canonicalCategory, apiCategories.value)
   saving.value = true
   try {
     const cleanImages = [...form.images]
@@ -242,8 +236,8 @@ async function save() {
         description: form.description.trim(),
         price,
         stock,
-        category: form.category,
-        categoryId: catObj?.id,
+        category: canonicalCategory,
+        categoryId: serverCategoryId,
         condition: form.condition,
         image: cleanImages[0] ?? '',
         images: cleanImages.length ? cleanImages : undefined,
@@ -337,8 +331,8 @@ async function save() {
         </label>
         <label class="field">
           <span>Category</span>
-          <select v-model="form.category" class="select">
-            <option v-for="c in categoryOptions" :key="c.id" :value="c.name">{{ c.name }}</option>
+          <select v-model="form.category" class="select" :disabled="isCurrentSellerSuspended" @change="clearSafetyAlert">
+            <option v-for="c in categoryOptions" :key="c" :value="c">{{ c }}</option>
           </select>
         </label>
         <label class="field">

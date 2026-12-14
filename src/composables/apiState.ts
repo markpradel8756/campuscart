@@ -16,6 +16,7 @@ import type {
   VendorApplication,
 } from '../types'
 import { isCollege, type College } from '../data/colleges'
+import { normalizeCategory } from '../data/categories'
 import { normalizeProductImages } from '../data/constants'
 
 export const apiProducts = shallowRef<Product[]>([])
@@ -853,7 +854,7 @@ export function mergeProductImages(products: Product[], recordRawServer = false)
         description: override.description !== undefined ? override.description : merged.description,
         price: typeof override.price === 'number' ? override.price : merged.price,
         stock: resolvedStock,
-        category: override.category ?? merged.category,
+        category: normalizeCategory(override.category ?? merged.category),
         categoryId: override.categoryId ?? merged.categoryId,
         condition: override.condition !== undefined ? override.condition : merged.condition,
       }

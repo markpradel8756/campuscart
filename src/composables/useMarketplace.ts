@@ -23,6 +23,7 @@ import type {
   VendorApplication,
 } from '../types'
 import { CAMPUSES, DEPARTMENTS, createUserData, normalizeProductImages } from '../data/constants'
+import { categoryMatchesFilter, normalizeCategory, resolveServerCategoryId } from '../data/categories'
 import { checkProductSafety, type ModerationResult } from '../data/moderation'
 import { STORAGE_KEY, loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
@@ -427,8 +428,8 @@ const filteredProducts = computed(() => {
   const query = filters.search.trim().toLowerCase()
   const max = filters.maxPrice === '' ? null : Number(filters.maxPrice)
   const result = products.value.filter((p) => {
-    if (query && !p.name.toLowerCase().includes(query) && !p.store.toLowerCase().includes(query)) return false
-    if (filters.category !== 'All items' && p.category !== filters.category) return false
+    if (query && !p.name.toLowerCase().includes(query) && !p.store.toLowerCase().includes(query) && !p.category.toLowerCase().includes(query)) return false
+    if (!categoryMatchesFilter(p.category, filters.category)) return false
     if (filters.condition && p.condition !== filters.condition) return false
     if (max !== null && !Number.isNaN(max) && p.price > max) return false
     if (filters.savedOnly && !savedIds.value.includes(p.id)) return false
@@ -1766,8 +1767,10 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
   }
 
   const normalizedImages = normalizeProductImages(data.images, data.image)
+  const canonicalCategory = normalizeCategory(data.category)
   const cleanData = {
     ...data,
+    category: canonicalCategory,
     price: Number.isFinite(cleanPrice) ? cleanPrice : 0,
     stock: Number.isFinite(cleanStock) ? cleanStock : 0,
     image: normalizedImages[0] ?? '',
@@ -1775,6 +1778,7 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
   }
   if (editing) {
     const activeToken = getApiToken()
+    const serverCatId = resolveServerCategoryId(canonicalCategory, apiCategories.value)
     let updatedFromServer: Product | null = null
     if (apiEnabled && activeToken) {
       try {
@@ -1783,7 +1787,8 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
           description: cleanData.description ?? '',
           price: cleanData.price,
           stock: cleanData.stock,
-          categoryId: cleanData.categoryId,
+          category: canonicalCategory,
+          categoryId: serverCatId,
           images: normalizedImages,
         })
       } catch {
@@ -1793,6 +1798,8 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
 
     const patch: Partial<Product> = {
       ...cleanData,
+      category: canonicalCategory,
+      categoryId: serverCatId,
       stock: cleanData.stock,
     }
     Object.assign(editing, patch)
@@ -1806,8 +1813,8 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
       price: cleanData.price,
       stock: cleanData.stock,
       baseServerStock: updatedFromServer?.stock,
-      category: cleanData.category,
-      categoryId: cleanData.categoryId,
+      category: canonicalCategory,
+      categoryId: serverCatId,
       condition: cleanData.condition,
     })
 
@@ -1828,16 +1835,13 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
       const liveCats = await api.listCategories().catch(() => [])
       if (liveCats.length) apiCategories.value = liveCats
     }
-    const matchedCat =
-      (cleanData.categoryId ? apiCategories.value.find((c) => c.id === cleanData.categoryId) : undefined) ??
-      apiCategories.value.find((c) => c.name.toLowerCase() === cleanData.category.toLowerCase()) ??
-      apiCategories.value[0]
-    const catId = matchedCat?.id ?? 1
+    const catId = resolveServerCategoryId(canonicalCategory, apiCategories.value)
     const payload = {
       name: cleanData.name,
       description: cleanData.description || `${cleanData.condition ? `${cleanData.condition} · ` : ''}${cleanData.name}`,
       price: cleanData.price,
       stock: cleanData.stock,
+      category: canonicalCategory,
       categoryId: catId,
       images: normalizedImages,
     }
@@ -1847,22 +1851,24 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
           created.store && created.store !== 'Campus seller'
             ? created.store
             : currentAccount.value?.storeName || created.store || 'Campus seller'
-        const resolvedCategory =
-          created.category && created.category !== 'Uncategorized'
-            ? created.category
-            : matchedCat?.name || cleanData.category
         const finalImages = normalizedImages.length
           ? normalizedImages
           : normalizeProductImages(created.images, created.image)
         const withImage: Product = {
           ...created,
           store: resolvedStore,
-          category: resolvedCategory,
+          category: canonicalCategory,
+          categoryId: catId,
           condition: created.condition || cleanData.condition,
           image: finalImages[0] ?? '',
           images: finalImages.length ? finalImages : undefined,
         }
         saveProductImages(withImage.id, finalImages)
+        saveProductOverride(withImage.id, {
+          category: canonicalCategory,
+          categoryId: catId,
+          condition: withImage.condition,
+        })
         apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
         apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
       }

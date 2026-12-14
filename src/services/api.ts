@@ -22,23 +22,37 @@ import {
   formatStudentId,
   normalizeProductImages,
 } from '../data/constants'
+import { normalizeCategory } from '../data/categories'
 
-const PRODUCT_IMAGES_TAG_RE = /\s*\[cc-images:(\[[\s\S]*?\])\]\s*$/
+const PRODUCT_IMAGES_TAG_RE = /\s*\[cc-images:(\[[\s\S]*?\])\]/
+const PRODUCT_CATEGORY_TAG_RE = /\s*\[cc-cat:([^\]]+)\]/
 const MAX_EMBED_IMAGES_CHARS = 58_000
 
-function decodeProductDescription(raw: string): { description: string; images: string[] } {
-  const match = raw.match(PRODUCT_IMAGES_TAG_RE)
-  if (!match) return { description: raw, images: [] }
-  const description = raw.slice(0, match.index).trim()
-  try {
-    const parsed = JSON.parse(match[1]!) as unknown
-    const images = Array.isArray(parsed)
-      ? parsed.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((u) => u.trim())
-      : []
-    return { description, images }
-  } catch {
-    return { description: raw, images: [] }
+function decodeProductDescription(raw: string): { description: string; images: string[]; category: string } {
+  let text = raw
+  let images: string[] = []
+  let category = ''
+
+  const imgMatch = text.match(PRODUCT_IMAGES_TAG_RE)
+  if (imgMatch) {
+    try {
+      const parsed = JSON.parse(imgMatch[1]!) as unknown
+      if (Array.isArray(parsed)) {
+        images = parsed.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((u) => u.trim())
+      }
+      text = text.replace(PRODUCT_IMAGES_TAG_RE, '')
+    } catch {
+      // Leave text intact if malformed.
+    }
   }
+
+  const catMatch = text.match(PRODUCT_CATEGORY_TAG_RE)
+  if (catMatch) {
+    category = catMatch[1]!.trim()
+    text = text.replace(PRODUCT_CATEGORY_TAG_RE, '')
+  }
+
+  return { description: text.trim(), images, category }
 }
 
 async function buildSyncableImages(images: string[]): Promise<string[]> {
@@ -73,11 +87,14 @@ async function buildSyncableImages(images: string[]): Promise<string[]> {
   return selected
 }
 
-function encodeProductDescription(description: string, images: string[]): string {
+function encodeProductDescription(description: string, images: string[], category?: string): string {
   const base = description.trim()
-  if (!images.length) return base
-  const tag = `[cc-images:${JSON.stringify(images)}]`
-  return base ? `${base}\n\n${tag}` : tag
+  const tags: string[] = []
+  const cleanCat = category?.trim()
+  if (cleanCat) tags.push(`[cc-cat:${normalizeCategory(cleanCat)}]`)
+  if (images.length) tags.push(`[cc-images:${JSON.stringify(images)}]`)
+  if (!tags.length) return base
+  return base ? `${base}\n\n${tags.join(' ')}` : tags.join(' ')
 }
 
 const baseUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
@@ -209,7 +226,7 @@ function productFromApi(value: unknown): Product | null {
   const storeId = number(item?.storeId ?? storeObj?.id)
   const storeOwnerId = number(storeObj?.ownerId ?? storeObj?.userId)
   const categoryId = number(item?.categoryId ?? catObj?.id)
-  const { description, images: embeddedImages } = decodeProductDescription(string(item?.description))
+  const { description, images: embeddedImages, category: embeddedCategory } = decodeProductDescription(string(item?.description))
   const rawImageArray = [
     ...(Array.isArray(item?.images) ? item.images : []),
     ...(Array.isArray(item?.imageUrls) ? item.imageUrls : []),
@@ -218,12 +235,13 @@ function productFromApi(value: unknown): Product | null {
     .filter(Boolean)
   const directImage = string(item?.imageUrl) || string(item?.image)
   const images = normalizeProductImages([...rawImageArray, ...embeddedImages], directImage)
+  const rawCategory = embeddedCategory || string(catObj?.name) || string(item?.category)
   return {
     id,
     name,
     price,
     stock,
-    category: string(catObj?.name) || string(item?.category) || 'Uncategorized',
+    category: normalizeCategory(rawCategory),
     categoryId: Number.isSafeInteger(categoryId) ? categoryId : undefined,
     store: string(storeObj?.name) || string(item?.store) || 'Campus seller',
     storeId: Number.isSafeInteger(storeId) ? storeId : undefined,
@@ -804,9 +822,10 @@ export const api = {
   },
   async createProduct(
     token: string,
-    input: { name: string; description: string; price: number; stock: number; categoryId: number; images?: string[] },
+    input: { name: string; description: string; price: number; stock: number; categoryId: number; category?: string; images?: string[] },
   ): Promise<Product | null> {
     const cleanImages = normalizeProductImages(input.images)
+    const canonicalCat = input.category ? normalizeCategory(input.category) : undefined
     const baseBody = {
       name: input.name,
       price: input.price,
@@ -824,13 +843,13 @@ export const api = {
     }
 
     if (!cleanImages.length) {
-      return postWithDescription(input.description)
+      return postWithDescription(encodeProductDescription(input.description, [], canonicalCat))
     }
 
     const syncImages = await buildSyncableImages(cleanImages)
     if (syncImages.length) {
       try {
-        return await postWithDescription(encodeProductDescription(input.description, syncImages))
+        return await postWithDescription(encodeProductDescription(input.description, syncImages, canonicalCat))
       } catch (error) {
         if (!(error instanceof ApiError) || (error.status !== 413 && error.status !== 400 && error.status !== 500)) {
           throw error
@@ -841,7 +860,7 @@ export const api = {
     const httpOnly = cleanImages.filter((u) => /^https?:\/\//i.test(u))
     if (httpOnly.length && httpOnly.length !== syncImages.length) {
       try {
-        return await postWithDescription(encodeProductDescription(input.description, httpOnly))
+        return await postWithDescription(encodeProductDescription(input.description, httpOnly, canonicalCat))
       } catch (error) {
         if (!(error instanceof ApiError) || (error.status !== 413 && error.status !== 400 && error.status !== 500)) {
           throw error
@@ -849,7 +868,7 @@ export const api = {
       }
     }
 
-    return postWithDescription(input.description)
+    return postWithDescription(encodeProductDescription(input.description, [], canonicalCat))
   },
   async updateProduct(
     token: string,
@@ -859,17 +878,17 @@ export const api = {
       description: string
       price: number
       stock: number
+      category?: string
       categoryId?: number
       images?: string[]
     },
   ): Promise<Product | null> {
     const cleanImages = normalizeProductImages(input.images)
+    const canonicalCat = input.category ? normalizeCategory(input.category) : undefined
     const syncImages = cleanImages.length ? await buildSyncableImages(cleanImages) : []
     const body = {
       name: input.name,
-      description: syncImages.length
-        ? encodeProductDescription(input.description, syncImages)
-        : input.description,
+      description: encodeProductDescription(input.description, syncImages, canonicalCat),
       price: input.price,
       stock: input.stock,
       ...(input.categoryId ? { categoryId: input.categoryId } : {}),
@@ -887,7 +906,7 @@ export const api = {
           const payload = await request(`/products/${id}`, {
             method: 'PATCH',
             token,
-            body: { ...body, description: input.description },
+            body: { ...body, description: encodeProductDescription(input.description, [], canonicalCat) },
           })
           const item = record(payload)?.product ?? payload
           return productFromApi(item)

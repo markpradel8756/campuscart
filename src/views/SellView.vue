@@ -2,7 +2,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { CATEGORIES, IMAGE_FALLBACK, PICKUP_LOCATIONS, STORE_TYPES, onImageError, readImageFile } from '../data/constants'
+import { IMAGE_FALLBACK, PICKUP_LOCATIONS, STORE_TYPES, onImageError, readImageFile } from '../data/constants'
+import { PRODUCT_CATEGORY_NAMES, normalizeCategory } from '../data/categories'
 import { ApiError } from '../services/api'
 
 const store = useMarketplace()
@@ -56,7 +57,7 @@ onMounted(() => {
   if (!isGuest.value && !isAdmin.value) void checkStatus(false)
 })
 
-const categories = CATEGORIES.filter((c) => c.name !== 'All items').map((c) => c.name)
+const categories = PRODUCT_CATEGORY_NAMES
 const form = reactive({
   name: '',
   type: STORE_TYPES[0] as string,
@@ -100,7 +101,7 @@ watch(unsubmittedApplication, (draft) => {
   if (!draft) return
   form.name = draft.name
   form.type = draft.type
-  form.category = categories.find((category) => category === draft.category) ?? categories[0]
+  form.category = normalizeCategory(draft.category)
   form.location = draft.location
   form.permit = draft.permit === 'Student seller · Not required' ? '' : draft.permit
   form.description = draft.description

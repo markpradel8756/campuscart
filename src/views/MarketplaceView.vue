@@ -4,7 +4,8 @@ import AppIcon from '../components/AppIcon.vue'
 import CatalogFeedback from '../components/CatalogFeedback.vue'
 import ProductGrid from '../components/ProductGrid.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { CATEGORIES, CONDITIONS, HERO_IMAGE } from '../data/constants'
+import { CONDITIONS, HERO_IMAGE } from '../data/constants'
+import { ALL_ITEMS_CATEGORY, BROWSE_CATEGORIES } from '../data/categories'
 import { catalogStatus, loadCatalog } from '../composables/apiState'
 
 const store = useMarketplace()
@@ -12,45 +13,15 @@ const { filters, filteredProducts, savedIds, hasActiveFilters } = store
 onMounted(() => {
   if (store.apiEnabled) void loadCatalog(true)
 })
-const categories = computed(() => {
-  const apiCats = store.apiCategories.value
-  if (store.apiEnabled && apiCats.length) {
-    const names = new Set<string>(['All items'])
-    const list: { name: string; icon: string }[] = [{ name: 'All items', icon: 'grid' }]
-    const iconFor = (name: string) => {
-      const lower = name.toLowerCase()
-      if (lower.includes('book') || lower.includes('note')) return 'book'
-      if (lower.includes('electr') || lower.includes('tech')) return 'headphones'
-      if (lower.includes('fashion') || lower.includes('cloth') || lower.includes('apparel')) return 'shirt'
-      if (lower.includes('supply') || lower.includes('station')) return 'pencil'
-      if (lower.includes('dorm') || lower.includes('home')) return 'lamp'
-      return 'box'
+const categories = BROWSE_CATEGORIES
+watch(
+  () => filters.category,
+  (selected) => {
+    if (selected !== ALL_ITEMS_CATEGORY && !categories.some((c) => c.name === selected)) {
+      filters.category = ALL_ITEMS_CATEGORY
     }
-    for (const c of apiCats) {
-      if (!names.has(c.name)) {
-        names.add(c.name)
-        list.push({ name: c.name, icon: iconFor(c.name) })
-      }
-    }
-    for (const p of store.products.value) {
-      if (p.category && !names.has(p.category)) {
-        names.add(p.category)
-        list.push({ name: p.category, icon: iconFor(p.category) })
-      }
-    }
-    return list
-  }
-  const known = new Set<string>(CATEGORIES.map((c) => c.name))
-  const extra = [...new Set(store.products.value.map((p) => p.category))]
-    .filter((name) => name && !known.has(name))
-    .map((name) => ({ name, icon: 'box' }))
-  return [...CATEGORIES, ...extra]
-})
-watch(categories, (list) => {
-  if (filters.category !== 'All items' && !list.some((c) => c.name === filters.category)) {
-    filters.category = 'All items'
-  }
-})
+  },
+)
 const conditions = computed(() => {
   const known = new Set<string>(CONDITIONS)
   const extra = [...new Set(store.products.value.map((p) => p.condition).filter((c): c is string => Boolean(c) && !known.has(c)))]
