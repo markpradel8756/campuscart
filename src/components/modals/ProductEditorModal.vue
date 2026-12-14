@@ -28,6 +28,7 @@ const form = reactive({
 const errors = ref<Record<string, string>>({})
 const selectedFileName = ref('')
 const uploadingImage = ref(false)
+const saving = ref(false)
 
 const previewSrc = computed(() => form.image.trim() || IMAGE_FALLBACK)
 
@@ -36,6 +37,7 @@ watch(open, (o) => {
   errors.value = {}
   selectedFileName.value = ''
   uploadingImage.value = false
+  saving.value = false
   const p = modal.product
   const defaultCat = categoryOptions.value[0]?.name ?? 'Books'
   Object.assign(form, p
@@ -67,7 +69,7 @@ function clearImage() {
 }
 
 async function save() {
-  if (uploadingImage.value) return
+  if (uploadingImage.value || saving.value) return
   const e: Record<string, string> = {}
   const price = Number(form.price)
   const stock = Number(form.stock)
@@ -77,20 +79,25 @@ async function save() {
   errors.value = e
   if (Object.keys(e).length) return
   const catObj = categoryOptions.value.find((c) => c.name === form.category)
-  await store.saveProduct(
-    {
-      name: form.name.trim(),
-      description: form.description.trim(),
-      price,
-      stock,
-      category: form.category,
-      categoryId: catObj?.id,
-      condition: form.condition,
-      image: form.image.trim(),
-    },
-    editing.value,
-  )
-  store.closeModal()
+  saving.value = true
+  try {
+    const ok = await store.saveProduct(
+      {
+        name: form.name.trim(),
+        description: form.description.trim(),
+        price,
+        stock,
+        category: form.category,
+        categoryId: catObj?.id,
+        condition: form.condition,
+        image: form.image.trim(),
+      },
+      editing.value,
+    )
+    if (ok) store.closeModal()
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
@@ -154,8 +161,10 @@ async function save() {
         </div>
       </div>
       <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" @click="store.closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-primary" :disabled="uploadingImage">{{ uploadingImage ? 'Processing photo…' : 'Save & publish' }}</button>
+        <button type="button" class="btn btn-secondary" :disabled="saving" @click="store.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary" :disabled="uploadingImage || saving">
+          {{ uploadingImage ? 'Processing photo…' : saving ? 'Publishing…' : 'Save & publish' }}
+        </button>
       </div>
     </form>
   </BaseModal>

@@ -44,6 +44,7 @@ import {
   apiUsers,
   clearApiAccountCacheForEmail,
   clearRejectedApplication,
+  ensureSellerStore,
   getApiToken,
   getRejectedApplicationForEmail,
   hasApiToken,
@@ -58,6 +59,7 @@ import {
   recordRemovedUser,
   refreshAccountStatus,
   saveApiProfileCache,
+  savePendingStoreName,
   saveProductImage,
   setApiSession,
 } from './apiState'
@@ -578,8 +580,14 @@ function updateAccount(changes: Partial<Account>): string | null {
       const lastName = parts.slice(1).join(' ') || firstName
       void api.updateProfile(activeToken, { firstName, lastName }).catch(() => {})
     }
-    if (changes.storeName && changes.storeName !== oldStore) {
-      void api.updateMyStore(activeToken, { name: changes.storeName }).catch(() => {})
+    if (changes.storeName && (changes.storeName !== oldStore || !acc.storeId)) {
+      if (!acc.storeId && acc.sellerStatus === 'approved') {
+        void ensureSellerStore(changes.storeName).catch(() => {})
+      } else {
+        void api.updateMyStore(activeToken, { name: changes.storeName }).catch(() => {
+          if (acc.sellerStatus === 'approved') void ensureSellerStore(changes.storeName).catch(() => {})
+        })
+      }
     }
   }
 
@@ -827,6 +835,7 @@ async function submitApplication(data: ApplicationInput) {
   }
 
   clearRejectedApplication(acc.email)
+  savePendingStoreName(acc.email, data.name.trim())
   acc.sellerStatus = 'pending'
   acc.storeType = data.type
   if (image) acc.storeImageUrl = image
@@ -981,7 +990,7 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
   showToast(status === 'Approved' ? `${app.name} was approved.` : `${app.name}'s application was rejected.`)
 }
 
-async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null) {
+async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null): Promise<boolean> {
   const cleanData = { ...data, image: data.image.trim() }
   if (editing) {
     Object.assign(editing, cleanData)
@@ -993,35 +1002,61 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
       apiMyProducts.value = apiMyProducts.value.map((p) => (p.id === editing.id ? { ...p, ...cleanData } : p))
     }
     showToast('Your listing has been updated.')
-    return
+    return true
   }
 
   const activeToken = getApiToken()
   if (apiEnabled && activeToken) {
-    try {
-      const catId = cleanData.categoryId ?? apiCategories.value.find((c) => c.name === cleanData.category)?.id ?? apiCategories.value[0]?.id ?? 1
-      const created = await api.createProduct(activeToken, {
-        name: cleanData.name,
-        description: cleanData.description || `${cleanData.condition ? `${cleanData.condition} · ` : ''}${cleanData.name}`,
-        price: cleanData.price,
-        stock: cleanData.stock,
-        categoryId: catId,
-      })
-      if (created) {
-        const withImage: Product = {
-          ...created,
-          condition: created.condition || cleanData.condition,
-          image: cleanData.image || created.image,
-        }
-        saveProductImage(withImage.id, withImage.image)
-        apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
-        apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
-        showToast('Your listing is now live on CampusCart.')
-        return
+    const catId = cleanData.categoryId ?? apiCategories.value.find((c) => c.name === cleanData.category)?.id ?? apiCategories.value[0]?.id ?? 1
+    const payload = {
+      name: cleanData.name,
+      description: cleanData.description || `${cleanData.condition ? `${cleanData.condition} · ` : ''}${cleanData.name}`,
+      price: cleanData.price,
+      stock: cleanData.stock,
+      categoryId: catId,
+    }
+    const publishCreated = (created: Product) => {
+      const withImage: Product = {
+        ...created,
+        store: created.store || currentAccount.value?.storeName || 'Campus seller',
+        condition: created.condition || cleanData.condition,
+        image: cleanData.image || created.image,
       }
+      saveProductImage(withImage.id, withImage.image)
+      apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
+      apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
+      showToast('Your listing is now live on CampusCart.')
+      return true
+    }
+
+    if (!currentAccount.value?.storeId) {
+      await ensureSellerStore(currentAccount.value?.storeName || undefined).catch(() => null)
+    }
+
+    try {
+      const created = await api.createProduct(activeToken, payload)
+      if (created) return publishCreated(created)
     } catch (error) {
-      showToast(error instanceof ApiError ? error.message : 'Could not publish listing.')
-      return
+      if (error instanceof ApiError && /create a store|store first|no store/i.test(error.message)) {
+        try {
+          await ensureSellerStore(currentAccount.value?.storeName || undefined)
+          const retried = await api.createProduct(activeToken, payload)
+          if (retried) return publishCreated(retried)
+        } catch (retryError) {
+          if (retryError instanceof ApiError && retryError.status === 403) {
+            showToast('Your seller approval is active. Please sign out and sign back in once to finish setting up your store.')
+          } else {
+            showToast(retryError instanceof ApiError ? retryError.message : 'Could not publish listing.')
+          }
+          return false
+        }
+      }
+      if (error instanceof ApiError && error.status === 403) {
+        showToast('Your seller approval is active. Please sign out and sign back in once to publish products.')
+      } else {
+        showToast(error instanceof ApiError ? error.message : 'Could not publish listing.')
+      }
+      return false
     }
   }
 
@@ -1029,6 +1064,7 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
   saveProductImage(newId, cleanData.image)
   db.products.unshift({ ...cleanData, id: newId, store: storeName.value, rating: '' })
   showToast('Your listing is now live on CampusCart.')
+  return true
 }
 
 async function deleteProduct(product: Product) {

@@ -573,8 +573,15 @@ export const api = {
       throw error
     }
   },
-  async createStore(token: string, name: string): Promise<void> {
-    await request('/stores', { method: 'POST', token, body: { name }, ignoreSuccessBody: true })
+  async createStore(token: string, name: string): Promise<ApiStore | null> {
+    const payload = await request('/stores', { method: 'POST', token, body: { name } })
+    const obj = record(payload)
+    const id = number(obj?.id)
+    const storeName = string(obj?.name) || name
+    const ownerId = number(obj?.ownerId ?? record(obj?.owner)?.id)
+    return Number.isSafeInteger(id)
+      ? { id, name: storeName, ownerId: Number.isSafeInteger(ownerId) ? ownerId : 0, ownerName: '' }
+      : null
   },
   async updateMyStore(token: string, body: { name: string }): Promise<void> {
     await request('/stores/my-store', { method: 'PATCH', token, body, ignoreSuccessBody: true })

@@ -452,11 +452,87 @@ export function refreshAccountStatus(): Promise<void> {
 
     saveApiProfileCache(updated)
     apiProfile.value = updated
+
+    if (resolvedSellerStatus === 'approved' && !resolvedStoreId) {
+      await ensureSellerStore().catch(() => null)
+    }
   })().finally(() => {
     statusRefresh = undefined
   })
 
   return statusRefresh
+}
+
+let storeProvisioning: Promise<ApiStore | null> | undefined
+
+/**
+ * Ensures an approved seller has a Store record created on the Render API (POST /stores),
+ * since admin approval unlocks the SELLER role without automatically creating a Store row.
+ */
+export async function ensureSellerStore(preferredName?: string): Promise<ApiStore | null> {
+  const activeToken = getApiToken()
+  const current = apiProfile.value
+  if (!apiEnabled || !activeToken || !current) return null
+  if (storeProvisioning) return storeProvisioning
+
+  const savedToken = activeToken
+  storeProvisioning = (async () => {
+    const numericId = Number(current.id)
+    const findOwned = (stores: ApiStore[]) =>
+      Number.isSafeInteger(numericId) ? stores.find((s) => s.ownerId === numericId) ?? null : null
+
+    let owned = findOwned(apiStores.value)
+    if (!owned) {
+      const latestStores = await api.listStores().catch(() => apiStores.value)
+      apiStores.value = latestStores
+      owned = findOwned(latestStores)
+    }
+
+    if (!owned) {
+      const pendingName = readPendingStoreName(current.email)
+      const fallbackOwner = (current.name && current.name !== current.email ? current.name : current.email.split('@')[0]) || 'Campus'
+      const desiredName = preferredName?.trim() || pendingName || current.storeName?.trim() || `${fallbackOwner.trim()}’s Store`
+
+      try {
+        owned = await api.createStore(savedToken, desiredName)
+      } catch (error) {
+        if (error instanceof ApiError && /already\s+(have|has|exists)/i.test(error.message)) {
+          const latestStores = await api.listStores().catch(() => apiStores.value)
+          apiStores.value = latestStores
+          owned = findOwned(latestStores)
+        } else {
+          throw error
+        }
+      }
+
+      if (!owned) {
+        const latestStores = await api.listStores().catch(() => apiStores.value)
+        apiStores.value = latestStores
+        owned = findOwned(latestStores)
+      } else if (!apiStores.value.some((s) => s.id === owned!.id)) {
+        apiStores.value = [owned, ...apiStores.value]
+      }
+    }
+
+    if (owned && token === savedToken && apiProfile.value) {
+      clearPendingStoreName(apiProfile.value.email)
+      const nextProfile: ApiProfile & { college?: College } = {
+        ...apiProfile.value,
+        isSeller: true,
+        sellerStatus: 'approved',
+        storeId: owned.id,
+        storeName: owned.name,
+      }
+      saveApiProfileCache(nextProfile)
+      apiProfile.value = nextProfile
+    }
+
+    return owned
+  })().finally(() => {
+    storeProvisioning = undefined
+  })
+
+  return storeProvisioning
 }
 
 export async function loadBuyerData() {
@@ -473,6 +549,9 @@ export async function loadBuyerData() {
 export async function loadSellerData() {
   const activeToken = getApiToken()
   if (!apiEnabled || !activeToken) return
+  if (apiProfile.value?.isSeller && !apiProfile.value.storeId) {
+    await ensureSellerStore().catch(() => null)
+  }
   const [myProdsRes, storeOrdersRes, payoutsRes, reviewsRes, catsRes] = await Promise.allSettled([
     api.listMyProducts(activeToken),
     api.getStoreOrders(activeToken),
@@ -493,6 +572,35 @@ const normalizeEmail = (email: string) => email.trim().toLowerCase()
 const collegeKey = (email: string) => `campuscart-api-college:${normalizeEmail(email)}`
 const profileKey = (email: string) => `campuscart-api-profile:${normalizeEmail(email)}`
 const resetKey = (email: string) => `campuscart-api-reset:${normalizeEmail(email)}`
+const pendingStoreNameKey = (email: string) => `campuscart-pending-store-name:${normalizeEmail(email)}`
+
+export function savePendingStoreName(email: string, name: string) {
+  const clean = name.trim()
+  if (!email.trim() || !clean) return
+  try {
+    localStorage.setItem(pendingStoreNameKey(email), clean)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function readPendingStoreName(email: string): string {
+  if (!email.trim()) return ''
+  try {
+    return localStorage.getItem(pendingStoreNameKey(email))?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function clearPendingStoreName(email: string) {
+  if (!email.trim()) return
+  try {
+    localStorage.removeItem(pendingStoreNameKey(email))
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 export function saveApiCollege(email: string, college: College) {
   try {
@@ -671,6 +779,7 @@ export function clearApiAccountCacheForEmail(email: string) {
     localStorage.removeItem(collegeKey(email))
     localStorage.removeItem(profileKey(email))
     localStorage.removeItem(resetKey(email))
+    localStorage.removeItem(pendingStoreNameKey(email))
   } catch {
     // Ignore storage errors.
   }
