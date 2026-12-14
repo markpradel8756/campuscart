@@ -137,7 +137,7 @@ function viewOrders() {
     <div v-if="modal.order?.gcash" class="gcash-receipt">
       <div><span>Account</span><strong>{{ modal.order.gcash.accountName }}</strong></div>
       <div><span>GCash number</span><strong>{{ modal.order.gcash.mobileNumber }}</strong></div>
-      <div><span>Reference #</span><strong>{{ modal.order.gcash.referenceNumber }}</strong></div>
+      <div v-if="modal.order.gcash.referenceNumber"><span>Reference #</span><strong>{{ modal.order.gcash.referenceNumber }}</strong></div>
     </div>
     <button type="button" class="btn btn-primary btn-block" style="margin-top: 18px" @click="viewOrders">View my orders</button>
   </BaseModal>

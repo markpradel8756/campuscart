@@ -56,7 +56,7 @@ export type OrderStatus = 'Pending' | 'Confirmed' | 'Ready for Pickup' | 'Comple
 export interface GCashPaymentDetails {
   mobileNumber: string
   accountName: string
-  referenceNumber: string
+  referenceNumber?: string
 }
 
 export interface Order {

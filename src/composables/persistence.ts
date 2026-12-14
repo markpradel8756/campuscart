@@ -90,11 +90,13 @@ const parseOrder = (v: unknown): Order | null => {
   const items = list(v.items, parseCartItem)
   if (!items?.length) return null
   const rawGcash = isObj(v.gcash) ? v.gcash : null
-  const gcash = rawGcash && isStr(rawGcash.mobileNumber) && isStr(rawGcash.accountName) && isStr(rawGcash.referenceNumber)
+  const gcash = rawGcash && isStr(rawGcash.mobileNumber) && isStr(rawGcash.accountName)
     ? {
         mobileNumber: rawGcash.mobileNumber,
         accountName: rawGcash.accountName,
-        referenceNumber: rawGcash.referenceNumber,
+        ...(isStr(rawGcash.referenceNumber) && rawGcash.referenceNumber
+          ? { referenceNumber: rawGcash.referenceNumber }
+          : {}),
       }
     : undefined
   return {

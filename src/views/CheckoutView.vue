@@ -17,7 +17,6 @@ function defaultPickupTime() {
 }
 
 const GCASH_MOBILE_PATTERN = /^09\d{9}$/
-const GCASH_REF_PATTERN = /^[A-Za-z0-9-]{8,20}$/
 
 const payment = ref<string>(PAYMENT_METHODS[0])
 const location = ref('')
@@ -31,18 +30,15 @@ const gcashModalOpen = ref(false)
 const gcashForm = reactive({
   mobileNumber: '',
   accountName: '',
-  referenceNumber: '',
 })
 const gcashErrors = reactive({
   mobileNumber: '',
   accountName: '',
-  referenceNumber: '',
 })
 
 function resetGCashErrors() {
   gcashErrors.mobileNumber = ''
   gcashErrors.accountName = ''
-  gcashErrors.referenceNumber = ''
 }
 
 function openGCashModal() {
@@ -90,7 +86,6 @@ async function submitGCashPayment() {
   if (submitting.value) return
   const mobile = gcashForm.mobileNumber.replace(/\D/g, '')
   const accountName = gcashForm.accountName.trim()
-  const referenceNumber = gcashForm.referenceNumber.trim().toUpperCase()
 
   gcashForm.mobileNumber = mobile
   gcashErrors.mobileNumber = !mobile
@@ -103,26 +98,20 @@ async function submitGCashPayment() {
     : accountName.length < 2
       ? 'Enter the full name registered on your GCash account.'
       : ''
-  gcashErrors.referenceNumber = !referenceNumber
-    ? 'GCash reference number is required.'
-    : !GCASH_REF_PATTERN.test(referenceNumber)
-      ? 'Enter a valid GCash reference number (8–20 letters or numbers).'
-      : ''
 
-  if (gcashErrors.mobileNumber || gcashErrors.accountName || gcashErrors.referenceNumber) return
+  if (gcashErrors.mobileNumber || gcashErrors.accountName) return
 
   submitting.value = true
   try {
     await store.placeOrder(
-      `GCash · ${mobile} · Ref ${referenceNumber}`,
+      `GCash · ${mobile}`,
       location.value.trim(),
       time.value,
-      { mobileNumber: mobile, accountName, referenceNumber },
+      { mobileNumber: mobile, accountName },
     )
     gcashModalOpen.value = false
     gcashForm.mobileNumber = ''
     gcashForm.accountName = ''
-    gcashForm.referenceNumber = ''
     resetGCashErrors()
   } finally {
     submitting.value = false
@@ -199,7 +188,7 @@ async function submitGCashPayment() {
             </div>
             <p class="notice" :class="{ 'notice-green': isGCash }">
               <AppIcon name="info" :size="15" />
-              <template v-if="isGCash">You’ll enter your GCash mobile number, account name, and reference number in the next step before placing your order.</template>
+              <template v-if="isGCash">You’ll enter your GCash mobile number and account name in the next step before placing your order.</template>
               <template v-else>Your seller will confirm the pickup schedule after you place your order.</template>
             </p>
           </section>
@@ -272,24 +261,6 @@ async function submitGCashPayment() {
               aria-describedby="gcash-name-error"
             />
             <span v-if="gcashErrors.accountName" id="gcash-name-error" class="field-error" role="alert">{{ gcashErrors.accountName }}</span>
-          </label>
-
-          <label class="field">
-            <span>GCash reference number</span>
-            <input
-              v-model="gcashForm.referenceNumber"
-              class="input"
-              type="text"
-              maxlength="20"
-              autocomplete="off"
-              placeholder="e.g. 1002345678901"
-              required
-              :disabled="submitting"
-              :aria-invalid="!!gcashErrors.referenceNumber"
-              aria-describedby="gcash-ref-error"
-            />
-            <span v-if="gcashErrors.referenceNumber" id="gcash-ref-error" class="field-error" role="alert">{{ gcashErrors.referenceNumber }}</span>
-            <span v-else class="field-hint">Enter the 8–20 character reference number from your GCash receipt.</span>
           </label>
 
           <div class="modal-actions">

@@ -978,7 +978,9 @@ async function placeOrder(payment: string, location: string, time: string, gcash
               activeToken,
               created.apiId,
               'GCASH',
-              `${gcash.mobileNumber} | ${gcash.accountName} | Ref: ${gcash.referenceNumber}`,
+              gcash.referenceNumber
+                ? `${gcash.mobileNumber} | ${gcash.accountName} | Ref: ${gcash.referenceNumber}`
+                : `${gcash.mobileNumber} | ${gcash.accountName}`,
             )
             .catch(() => {})
         }
