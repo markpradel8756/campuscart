@@ -953,6 +953,7 @@ a { color: inherit; }
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
   list-style: none; padding: 0; margin: 16px 0 18px;
 }
+.auth-steps.two-steps { grid-template-columns: repeat(2, 1fr); }
 .auth-steps li {
   display: flex; align-items: center; gap: 6px; padding: 7px 9px;
   border-radius: 9px; border: 1px solid var(--line); background: var(--canvas);

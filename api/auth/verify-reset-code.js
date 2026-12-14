@@ -3,6 +3,7 @@ import {
   EMAIL_PATTERN,
   getMailConfig,
   normalizeEmail,
+  normalizePurpose,
   readJsonBody,
   sendJson,
   verifyChallenge,
@@ -29,6 +30,7 @@ export default async function handler(req, res) {
   const email = normalizeEmail(body.email)
   const code = typeof body.code === 'string' ? body.code.trim() : ''
   const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : ''
+  const purpose = normalizePurpose(body.purpose)
 
   if (!EMAIL_PATTERN.test(email)) {
     return sendJson(res, 400, { message: 'Enter a valid email address.' })
@@ -37,7 +39,7 @@ export default async function handler(req, res) {
     return sendJson(res, 400, { message: 'Enter the 6-digit verification code from your email.' })
   }
 
-  const result = verifyChallenge(email, code, challengeToken, config.secret)
+  const result = verifyChallenge(email, code, challengeToken, config.secret, purpose)
   if (!result.ok) {
     return sendJson(res, 400, { message: result.message })
   }

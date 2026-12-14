@@ -4,17 +4,39 @@ import {
   createChallenge,
   getMailConfig,
   normalizeEmail,
+  normalizePurpose,
   readJsonBody,
   sendJson,
 } from '../_reset.js'
 
-function buildEmailHtml(code, expiresInMinutes) {
+function getEmailCopy(purpose) {
+  if (purpose === 'signup') {
+    return {
+      subject: 'CampusCart — Verify your email address',
+      heading: 'Verify your email address',
+      intro: 'Enter the 6-digit verification code below to confirm your email and finish creating your CampusCart account.',
+      footer: 'If you did not try to create a CampusCart account, you can safely ignore this email.',
+      textIntro: 'Your CampusCart email verification code is',
+      textFooter: 'If you did not try to create a CampusCart account, you can safely ignore this email.',
+    }
+  }
+  return {
+    subject: 'CampusCart — Password reset verification code',
+    heading: 'Password reset verification code',
+    intro: 'Use the 6-digit verification code below to verify your email and reset your CampusCart password.',
+    footer: 'If you did not request a password reset on CampusCart, you can safely ignore this email.',
+    textIntro: 'Your CampusCart password reset verification code is',
+    textFooter: 'If you did not request a password reset, you can safely ignore this email.',
+  }
+}
+
+function buildEmailHtml(code, expiresInMinutes, copy) {
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #1d241f;">
       <p style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #168447; margin: 0 0 8px;">CampusCart</p>
-      <h1 style="font-size: 22px; margin: 0 0 12px; color: #151b17;">Password reset verification code</h1>
+      <h1 style="font-size: 22px; margin: 0 0 12px; color: #151b17;">${copy.heading}</h1>
       <p style="font-size: 14px; line-height: 1.6; margin: 0 0 20px; color: #445047;">
-        Use the 6-digit verification code below to verify your email and reset your CampusCart password.
+        ${copy.intro}
       </p>
       <div style="background: #f3f7f4; border: 1px solid #cfe1d2; border-radius: 12px; padding: 18px; text-align: center; margin: 0 0 20px;">
         <span style="font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 32px; font-weight: 700; letter-spacing: 0.22em; color: #168447;">
@@ -25,7 +47,7 @@ function buildEmailHtml(code, expiresInMinutes) {
         This code expires in <strong>${expiresInMinutes} minutes</strong>.
       </p>
       <p style="font-size: 12px; line-height: 1.5; margin: 0; color: #798079;">
-        If you did not request a password reset on CampusCart, you can safely ignore this email.
+        ${copy.footer}
       </p>
     </div>
   `
@@ -50,11 +72,13 @@ export default async function handler(req, res) {
   }
 
   const email = normalizeEmail(body.email)
+  const purpose = normalizePurpose(body.purpose)
   if (!EMAIL_PATTERN.test(email)) {
     return sendJson(res, 400, { message: 'Enter a valid email address.' })
   }
 
-  const { code, challengeToken, expiresInMinutes } = createChallenge(email, config.secret)
+  const { code, challengeToken, expiresInMinutes } = createChallenge(email, config.secret, purpose)
+  const copy = getEmailCopy(purpose)
 
   try {
     const transporter = nodemailer.createTransport({
@@ -70,9 +94,9 @@ export default async function handler(req, res) {
     await transporter.sendMail({
       from: `"${config.fromName}" <${config.fromEmail}>`,
       to: email,
-      subject: 'CampusCart — Password reset verification code',
-      text: `Your CampusCart password reset verification code is: ${code}\n\nThis code expires in ${expiresInMinutes} minutes.\nIf you did not request a password reset, you can safely ignore this email.`,
-      html: buildEmailHtml(code, expiresInMinutes),
+      subject: copy.subject,
+      text: `${copy.textIntro}: ${code}\n\nThis code expires in ${expiresInMinutes} minutes.\n${copy.textFooter}`,
+      html: buildEmailHtml(code, expiresInMinutes, copy),
     })
   } catch (error) {
     const errCode = error && typeof error === 'object' ? error.code : undefined

@@ -213,8 +213,12 @@ export const api = {
         isConfiguredAdmin(email),
     }
   },
-  async sendPasswordResetCode(email: string, options?: RequestFeedback): Promise<{ challengeToken: string; expiresInMinutes: number }> {
-    const payload = await requestAppApi('/api/auth/send-reset-code', { email }, options)
+  async sendVerificationCode(
+    email: string,
+    purpose: 'reset' | 'signup' = 'reset',
+    options?: RequestFeedback,
+  ): Promise<{ challengeToken: string; expiresInMinutes: number }> {
+    const payload = await requestAppApi('/api/auth/send-reset-code', { email, purpose }, options)
     const challengeToken = string(payload.challengeToken)
     if (!challengeToken) throw new ApiError('Email service did not return a verification session.')
     const expiresInMinutes = number(payload.expiresInMinutes)
@@ -223,8 +227,20 @@ export const api = {
       expiresInMinutes: Number.isFinite(expiresInMinutes) && expiresInMinutes > 0 ? expiresInMinutes : 10,
     }
   },
-  async verifyPasswordResetCode(email: string, code: string, challengeToken: string, options?: RequestFeedback): Promise<void> {
-    const payload = await requestAppApi('/api/auth/verify-reset-code', { email, code, challengeToken }, options)
+  async verifyEmailCode(
+    email: string,
+    code: string,
+    challengeToken: string,
+    purpose: 'reset' | 'signup' = 'reset',
+    options?: RequestFeedback,
+  ): Promise<void> {
+    const payload = await requestAppApi('/api/auth/verify-reset-code', { email, code, challengeToken, purpose }, options)
     if (payload.verified !== true) throw new ApiError('Verification failed. Please try again.')
+  },
+  sendPasswordResetCode(email: string, options?: RequestFeedback) {
+    return api.sendVerificationCode(email, 'reset', options)
+  },
+  verifyPasswordResetCode(email: string, code: string, challengeToken: string, options?: RequestFeedback) {
+    return api.verifyEmailCode(email, code, challengeToken, 'reset', options)
   },
 }

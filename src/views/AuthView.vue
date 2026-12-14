@@ -51,6 +51,13 @@ function focusFirst() {
 
 const login = reactive({ email: '', password: '' })
 const reg = reactive({ firstName: '', lastName: '', studentNumber: '', college: '', email: '', password: '' })
+const regVerify = reactive({
+  step: 'details' as 'details' | 'verify',
+  email: '',
+  code: '',
+  challengeToken: '',
+  expiresInMinutes: 10,
+})
 const forgotState = reactive({
   step: 'email' as 'email' | 'verify' | 'reset',
   email: '',
@@ -82,6 +89,14 @@ onMounted(() => {
   prefillFromQuery()
   focusFirst()
 })
+
+function resetRegisterVerify() {
+  regVerify.step = 'details'
+  regVerify.email = ''
+  regVerify.code = ''
+  regVerify.challengeToken = ''
+  regVerify.expiresInMinutes = 10
+}
 
 function resetForgotFlow(keepEmail = '') {
   forgotState.step = 'email'
@@ -122,6 +137,7 @@ watch(
     reg.password = ''
     showLoginPassword.value = false
     showRegisterPassword.value = false
+    if (mode === 'register') resetRegisterVerify()
     if (mode === 'forgot') resetForgotFlow()
     prefillFromQuery()
     focusFirst()
@@ -174,15 +190,16 @@ async function submitLogin() {
   })
 }
 
-async function submitRegister() {
+async function submitRegisterDetails() {
   if (submitting.value) return
   const e: Record<string, string> = {}
   const college = isCollege(reg.college) ? reg.college : undefined
+  const email = reg.email.trim().toLowerCase()
   if (!reg.firstName.trim()) e.firstName = 'First name is required.'
   if (!reg.lastName.trim()) e.lastName = 'Last name is required.'
   if (!reg.studentNumber.trim()) e.studentNumber = 'Student ID is required.'
   if (!college) e.college = 'Select your college.'
-  if (!EMAIL_PATTERN.test(reg.email.trim())) e.email = 'Enter a valid email address.'
+  if (!EMAIL_PATTERN.test(email)) e.email = 'Enter a valid email address.'
   if (!reg.password) e.password = 'Enter a password.'
   else if (reg.password.length < 6) e.password = 'Password must be at least 6 characters.'
   errors.value = e
@@ -190,7 +207,62 @@ async function submitRegister() {
   if (!college || Object.keys(e).length) return
 
   await submitToApi(async (options) => {
-    const email = reg.email.trim().toLowerCase()
+    const result = await api.sendVerificationCode(email, 'signup', options)
+    if (options.signal.aborted) return
+    reg.email = email
+    regVerify.email = email
+    regVerify.challengeToken = result.challengeToken
+    regVerify.expiresInMinutes = result.expiresInMinutes
+    regVerify.code = ''
+    regVerify.step = 'verify'
+    store.showToast('Verification code sent. Check your email inbox.')
+    focusFirst()
+  })
+}
+
+async function resendRegisterCode() {
+  if (submitting.value) return
+  errors.value = {}
+  formError.value = ''
+  await submitToApi(async (options) => {
+    const result = await api.sendVerificationCode(regVerify.email, 'signup', options)
+    if (options.signal.aborted) return
+    regVerify.challengeToken = result.challengeToken
+    regVerify.expiresInMinutes = result.expiresInMinutes
+    regVerify.code = ''
+    store.showToast('A new verification code was sent to your email.')
+    focusFirst()
+  })
+}
+
+function editRegisterDetails() {
+  if (submitting.value) return
+  resetRegisterVerify()
+  errors.value = {}
+  formError.value = ''
+  focusFirst()
+}
+
+async function submitRegisterVerify() {
+  if (submitting.value) return
+  const college = isCollege(reg.college) ? reg.college : undefined
+  if (!college) {
+    editRegisterDetails()
+    return
+  }
+  const entered = regVerify.code.trim()
+  const e: Record<string, string> = {}
+  if (!entered) e.code = 'Enter the 6-digit verification code from your email.'
+  else if (!/^\d{6}$/.test(entered)) e.code = 'Verification code must be 6 digits.'
+  errors.value = e
+  formError.value = ''
+  if (Object.keys(e).length) return
+
+  await submitToApi(async (options) => {
+    const email = regVerify.email
+    await api.verifyEmailCode(email, entered, regVerify.challengeToken, 'signup', options)
+    if (options.signal.aborted) return
+
     let registeredLocally = false
     try {
       await api.register({
@@ -228,7 +300,8 @@ async function submitRegister() {
     })
     saveApiCollege(email, college)
     reg.password = ''
-    store.showToast('Account created. Sign in to continue.')
+    resetRegisterVerify()
+    store.showToast('Email verified and account created. Sign in to continue.')
     switchTo('login', { email })
   })
 }
@@ -381,10 +454,23 @@ async function submitForgotReset() {
     <section v-else-if="registerOpen" class="auth-card panel wide" aria-labelledby="auth-title">
       <div>
         <span class="eyebrow">Join the community</span>
-        <h1 id="auth-title">Your campus. Your people.</h1>
-        <p class="modal-desc">{{ intentHint ? intentHint.replace('Sign in', 'Create an account') : 'Create your CampusCart account.' }}</p>
+        <h1 id="auth-title">{{ regVerify.step === 'details' ? 'Your campus. Your people.' : 'Verify your email.' }}</h1>
+        <p class="modal-desc">
+          <template v-if="regVerify.step === 'details'">{{ intentHint ? intentHint.replace('Sign in', 'Create an account') : 'Create your CampusCart account.' }}</template>
+          <template v-else>Enter the 6-digit verification code sent to <strong>{{ regVerify.email }}</strong> to finish signing up.</template>
+        </p>
       </div>
-      <form novalidate :aria-busy="submitting" @submit.prevent="submitRegister">
+
+      <ol class="auth-steps two-steps" aria-label="Sign up steps">
+        <li :class="{ active: regVerify.step === 'details', done: regVerify.step === 'verify' }">
+          <span>1</span>Account details
+        </li>
+        <li :class="{ active: regVerify.step === 'verify' }">
+          <span>2</span>Verify email
+        </li>
+      </ol>
+
+      <form v-if="regVerify.step === 'details'" novalidate :aria-busy="submitting" @submit.prevent="submitRegisterDetails">
         <p v-if="formError" class="form-error" role="alert" style="margin-bottom: 14px">{{ formError }}</p>
         <fieldset class="form-grid" :disabled="submitting">
           <label class="field">
@@ -422,6 +508,7 @@ async function submitForgotReset() {
             <span>Email (school or personal)</span>
             <input v-model="reg.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" />
             <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
+            <span class="field-hint">We’ll send a 6-digit verification code to confirm this is a real email.</span>
           </label>
           <div class="field span-2">
             <label class="field-label" for="register-password">Password</label>
@@ -451,7 +538,37 @@ async function submitForgotReset() {
           </div>
         </fieldset>
         <p v-if="slow" class="notice" role="status" style="margin-top: 14px">CampusCart may still be starting up. Keep this page open while we wait.</p>
-        <button type="submit" class="btn btn-primary btn-block" style="margin-top: 16px" :disabled="submitting">{{ submitting ? 'Creating account…' : 'Create account' }}</button>
+        <button type="submit" class="btn btn-primary btn-block" style="margin-top: 16px" :disabled="submitting">{{ submitting ? 'Sending verification code…' : 'Continue & verify email' }}</button>
+      </form>
+
+      <form v-else class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitRegisterVerify">
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <p class="notice notice-green" role="status">
+          <AppIcon name="mail" :size="15" />
+          We emailed a 6-digit verification code to {{ regVerify.email }}. Check your inbox (and Spam folder). Expires in {{ regVerify.expiresInMinutes }} minutes.
+        </p>
+        <label class="field">
+          <span>6-digit verification code</span>
+          <input
+            v-model="regVerify.code"
+            class="input"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            placeholder="000000"
+            autocomplete="one-time-code"
+            required
+            :aria-invalid="!!errors.code"
+            :disabled="submitting"
+          />
+          <span v-if="errors.code" class="field-error">{{ errors.code }}</span>
+        </label>
+        <div class="forgot-actions">
+          <button type="button" class="link-btn" :disabled="submitting" @click="editRegisterDetails">Edit details</button>
+          <button type="button" class="link-btn" :disabled="submitting" @click="resendRegisterCode">Resend code</button>
+        </div>
+        <p v-if="slow" class="notice" role="status">CampusCart may still be starting up. Keep this page open while we wait.</p>
+        <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Verifying & creating account…' : 'Verify & create account' }}</button>
       </form>
       <p class="modal-switch">
         Already part of the community? <button type="button" class="link-btn" @click="switchTo('login')">Sign in</button>

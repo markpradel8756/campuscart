@@ -32,27 +32,34 @@ export function getMailConfig() {
   }
 }
 
-function signChallenge(email, code, expiresAt, nonce, secret) {
+export const VALID_PURPOSES = new Set(['reset', 'signup'])
+
+export function normalizePurpose(value) {
+  return typeof value === 'string' && VALID_PURPOSES.has(value) ? value : 'reset'
+}
+
+function signChallenge(purpose, email, code, expiresAt, nonce, secret) {
   return crypto
     .createHmac('sha256', secret)
-    .update(`${email}:${code}:${expiresAt}:${nonce}`)
+    .update(`${purpose}:${email}:${code}:${expiresAt}:${nonce}`)
     .digest('hex')
 }
 
-export function createChallenge(email, secret) {
+export function createChallenge(email, secret, purpose = 'reset') {
+  const normalizedPurpose = normalizePurpose(purpose)
   const code = String(crypto.randomInt(100000, 1000000))
   const expiresAt = Date.now() + CODE_TTL_MS
   const nonce = crypto.randomBytes(16).toString('hex')
-  const sig = signChallenge(email, code, expiresAt, nonce, secret)
+  const sig = signChallenge(normalizedPurpose, email, code, expiresAt, nonce, secret)
   const challengeToken = Buffer.from(
-    JSON.stringify({ email, expiresAt, nonce, sig }),
+    JSON.stringify({ purpose: normalizedPurpose, email, expiresAt, nonce, sig }),
     'utf8',
   ).toString('base64url')
 
   return { code, challengeToken, expiresAt, expiresInMinutes: CODE_TTL_MINUTES }
 }
 
-export function verifyChallenge(email, code, challengeToken, secret) {
+export function verifyChallenge(email, code, challengeToken, secret, expectedPurpose = 'reset') {
   if (typeof challengeToken !== 'string' || !challengeToken.trim()) {
     return { ok: false, message: 'Verification session is missing. Please request a new code.' }
   }
@@ -63,6 +70,9 @@ export function verifyChallenge(email, code, challengeToken, secret) {
   } catch {
     return { ok: false, message: 'Verification session is invalid. Please request a new code.' }
   }
+
+  const normalizedPurpose = normalizePurpose(expectedPurpose)
+  const payloadPurpose = typeof payload?.purpose === 'string' ? payload.purpose : 'reset'
 
   if (
     !payload ||
@@ -75,6 +85,10 @@ export function verifyChallenge(email, code, challengeToken, secret) {
     return { ok: false, message: 'Verification session is invalid. Please request a new code.' }
   }
 
+  if (payloadPurpose !== normalizedPurpose) {
+    return { ok: false, message: 'This verification code cannot be used for this action. Please request a new code.' }
+  }
+
   if (payload.email !== email) {
     return { ok: false, message: 'This code was issued for a different email address.' }
   }
@@ -83,7 +97,7 @@ export function verifyChallenge(email, code, challengeToken, secret) {
     return { ok: false, message: 'This verification code has expired. Please request a new code.' }
   }
 
-  const expected = signChallenge(email, code, payload.expiresAt, payload.nonce, secret)
+  const expected = signChallenge(normalizedPurpose, email, code, payload.expiresAt, payload.nonce, secret)
   const actualBuf = Buffer.from(payload.sig, 'hex')
   const expectedBuf = Buffer.from(expected, 'hex')
 
