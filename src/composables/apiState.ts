@@ -44,6 +44,7 @@ interface RejectedApplicationsStore {
 const rejectedAppsKey = 'campuscart-rejected-applications'
 const approvedAppsKey = 'campuscart-approved-applications'
 const productImagesKey = 'campuscart-product-images'
+const productUpdatesKey = 'campuscart-product-updates'
 const removedUsersKey = 'campuscart-removed-users'
 const orderUpdatesKey = 'campuscart-order-updates'
 export const rejectedAppsVersion = ref(0)
@@ -460,23 +461,153 @@ export function saveProductImage(productId: number, imageUrl: string) {
   saveProductImages(productId, imageUrl.trim() ? [imageUrl.trim()] : [])
 }
 
-export function mergeProductImages(products: Product[]): Product[] {
-  const map = readProductImages()
-  return products.map((p) => {
-    const key = String(p.id)
-    const apiImages = normalizeProductImages(p.images, p.image)
+export interface ProductOverride {
+  name?: string
+  description?: string
+  price?: number
+  stock?: number
+  baseServerStock?: number
+  category?: string
+  categoryId?: number
+  condition?: string
+  updatedAt?: number
+}
+
+const rawServerProductsById = new Map<number, Product>()
+
+function readProductOverrides(): Record<string, ProductOverride> {
+  try {
+    const raw = localStorage.getItem(productUpdatesKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: Record<string, ProductOverride> = {}
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!v || typeof v !== 'object') continue
+        const obj = v as Record<string, unknown>
+        const entry: ProductOverride = {}
+        if (typeof obj.name === 'string' && obj.name.trim()) entry.name = obj.name
+        if (typeof obj.description === 'string') entry.description = obj.description
+        if (typeof obj.price === 'number' && Number.isFinite(obj.price) && obj.price >= 0) entry.price = obj.price
+        const rawStock = typeof obj.stock === 'number' ? obj.stock : typeof obj.quantity === 'number' ? obj.quantity : NaN
+        if (Number.isSafeInteger(rawStock) && rawStock >= 0) entry.stock = rawStock
+        if (typeof obj.baseServerStock === 'number' && Number.isSafeInteger(obj.baseServerStock) && obj.baseServerStock >= 0) {
+          entry.baseServerStock = obj.baseServerStock
+        }
+        if (typeof obj.category === 'string' && obj.category.trim()) entry.category = obj.category
+        if (typeof obj.categoryId === 'number' && Number.isSafeInteger(obj.categoryId) && obj.categoryId > 0) {
+          entry.categoryId = obj.categoryId
+        }
+        if (typeof obj.condition === 'string') entry.condition = obj.condition
+        if (typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)) entry.updatedAt = obj.updatedAt
+        out[k] = entry
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function saveProductOverride(productId: number, patch: ProductOverride) {
+  if (!Number.isSafeInteger(productId) || productId <= 0) return
+  try {
+    const map = readProductOverrides()
+    const key = String(productId)
+    const prev = map[key] ?? {}
+    const next: ProductOverride = { ...prev }
+    if (patch.name !== undefined) next.name = patch.name
+    if (patch.description !== undefined) next.description = patch.description
+    if (patch.price !== undefined && Number.isFinite(patch.price) && patch.price >= 0) next.price = patch.price
+    if (patch.stock !== undefined && Number.isSafeInteger(patch.stock) && patch.stock >= 0) {
+      next.stock = patch.stock
+      const knownServerStock = patch.baseServerStock ?? rawServerProductsById.get(productId)?.stock
+      if (knownServerStock !== undefined && Number.isSafeInteger(knownServerStock) && knownServerStock >= 0) {
+        next.baseServerStock = knownServerStock
+      }
+    } else if (patch.baseServerStock !== undefined && Number.isSafeInteger(patch.baseServerStock) && patch.baseServerStock >= 0) {
+      next.baseServerStock = patch.baseServerStock
+    }
+    if (patch.category !== undefined) next.category = patch.category
+    if (patch.categoryId !== undefined) next.categoryId = patch.categoryId
+    if (patch.condition !== undefined) next.condition = patch.condition
+    next.updatedAt = Date.now()
+    map[key] = next
+    localStorage.setItem(productUpdatesKey, JSON.stringify(map))
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function clearProductOverride(productId: number) {
+  if (!Number.isSafeInteger(productId) || productId <= 0) return
+  const key = String(productId)
+  rawServerProductsById.delete(productId)
+  try {
+    const map = readProductOverrides()
     if (key in map) {
-      const cached = map[key]!
+      delete map[key]
+      localStorage.setItem(productUpdatesKey, JSON.stringify(map))
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  try {
+    const images = readProductImages()
+    if (key in images) {
+      delete images[key]
+      localStorage.setItem(productImagesKey, JSON.stringify(images))
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function mergeProductImages(products: Product[], recordRawServer = false): Product[] {
+  const imageMap = readProductImages()
+  const overrideMap = readProductOverrides()
+  return products.map((raw) => {
+    if (recordRawServer) rawServerProductsById.set(raw.id, raw)
+    const base = rawServerProductsById.get(raw.id) ?? raw
+    const key = String(raw.id)
+    const override = overrideMap[key]
+
+    let merged: Product = { ...raw }
+    if (override) {
+      let resolvedStock = merged.stock
+      if (typeof override.stock === 'number' && Number.isSafeInteger(override.stock) && override.stock >= 0) {
+        const serverStock = base.stock
+        const soldSinceEdit =
+          typeof override.baseServerStock === 'number' && override.baseServerStock > serverStock
+            ? override.baseServerStock - serverStock
+            : 0
+        resolvedStock = Math.max(0, override.stock - soldSinceEdit)
+      }
+      merged = {
+        ...merged,
+        name: override.name ?? merged.name,
+        description: override.description !== undefined ? override.description : merged.description,
+        price: typeof override.price === 'number' ? override.price : merged.price,
+        stock: resolvedStock,
+        category: override.category ?? merged.category,
+        categoryId: override.categoryId ?? merged.categoryId,
+        condition: override.condition !== undefined ? override.condition : merged.condition,
+      }
+    }
+
+    const apiImages = normalizeProductImages(merged.images, merged.image)
+    if (key in imageMap) {
+      const cached = imageMap[key]!
       const resolved = cached.length ? cached : []
       return {
-        ...p,
+        ...merged,
         image: resolved[0] ?? '',
         images: resolved.length ? resolved : undefined,
       }
     }
-    if (!apiImages.length) return p
+    if (!apiImages.length) return merged
     return {
-      ...p,
+      ...merged,
       image: apiImages[0] ?? '',
       images: apiImages,
     }
@@ -504,7 +635,7 @@ export function loadCatalog(force = false, silent = false): Promise<void> {
         api.listCategories().catch(() => [] as ApiCategory[]),
         api.listStores().catch(() => [] as ApiStore[]),
       ])
-      apiProducts.value = mergeProductImages(prods)
+      apiProducts.value = mergeProductImages(prods, true)
       if (cats.length) apiCategories.value = cats
       if (stores.length) apiStores.value = stores
       if (apiMyOrders.value.length) apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)
@@ -622,7 +753,7 @@ export function loadAdminData(force = false, silent = false): Promise<void> {
 
       if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
       if (productsRes.status === 'fulfilled') {
-        apiProducts.value = mergeProductImages(productsRes.value)
+        apiProducts.value = mergeProductImages(productsRes.value, true)
         catalogStatus.value = 'ready'
       }
 
@@ -906,7 +1037,7 @@ export function loadSellerData(): Promise<void> {
       refreshAccountStatus(),
     ])
     if (savedToken !== getApiToken()) return
-    if (myProdsRes.status === 'fulfilled') apiMyProducts.value = mergeProductImages(myProdsRes.value)
+    if (myProdsRes.status === 'fulfilled') apiMyProducts.value = mergeProductImages(myProdsRes.value, true)
     if (storeOrdersRes.status === 'fulfilled') apiStoreOrders.value = mergeOrderOverrides(storeOrdersRes.value)
     if (payoutsRes.status === 'fulfilled') apiPayouts.value = payoutsRes.value
     if (reviewsRes.status === 'fulfilled') apiStoreReviews.value = reviewsRes.value
@@ -958,7 +1089,7 @@ export function syncApiStateFromStorage(key: string | null) {
     if (apiStoreOrders.value.length) apiStoreOrders.value = mergeOrderOverrides(apiStoreOrders.value)
   }
 
-  if (key === null || key === productImagesKey) {
+  if (key === null || key === productImagesKey || key === productUpdatesKey) {
     if (apiProducts.value.length) apiProducts.value = mergeProductImages(apiProducts.value)
     if (apiMyProducts.value.length) apiMyProducts.value = mergeProductImages(apiMyProducts.value)
     if (apiMyOrders.value.length) apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)

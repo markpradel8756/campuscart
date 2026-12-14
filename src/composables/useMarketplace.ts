@@ -43,6 +43,7 @@ import {
   apiStores,
   apiUsers,
   clearApiAccountCacheForEmail,
+  clearProductOverride,
   clearRejectedApplication,
   ensureSellerStore,
   getApiToken,
@@ -69,6 +70,7 @@ import {
   saveOrderOverride,
   savePendingStoreName,
   saveProductImages,
+  saveProductOverride,
   setApiSession,
 } from './apiState'
 
@@ -365,7 +367,8 @@ const userData = computed<UserData>(() => {
 const cart = computed<CartItem[]>(() =>
   userData.value.cart.flatMap((line) => {
     const product = products.value.find((p) => p.id === line.productId) ?? db.products.find((p) => p.id === line.productId)
-    return product ? [{ product, qty: Math.min(line.qty, Math.max(product.stock, 1)) }] : []
+    if (!product || product.stock < 1) return []
+    return [{ product, qty: Math.min(line.qty, product.stock) }]
   }),
 )
 const savedIds = computed(() => userData.value.saved)
@@ -893,6 +896,10 @@ if (apiEnabled) {
 }
 
 function addToCartInternal(product: Product, qty: number, announce = true) {
+  if (product.stock < 1) {
+    showToast(`${product.name} is currently out of stock.`)
+    return
+  }
   const lines = userData.value.cart
   const existing = lines.find((l) => l.productId === product.id)
   const current = existing?.qty ?? 0
@@ -930,6 +937,11 @@ function updateCartQty(productId: number, qty: number) {
   const line = userData.value.cart.find((l) => l.productId === productId)
   const product = products.value.find((p) => p.id === productId) ?? db.products.find((p) => p.id === productId)
   if (!line || !product) return
+  if (product.stock < 1) {
+    removeFromCart(productId)
+    showToast(`${product.name} is currently out of stock.`)
+    return
+  }
   line.qty = Math.max(1, Math.min(product.stock, qty))
 }
 
@@ -1079,7 +1091,21 @@ async function placeOrder(payment: string, location: string, time: string, gcash
     buyerName: acc.name,
   }))
   db.orders.unshift(...created)
+  for (const item of cartSnapshot) {
+    const localProd = db.products.find((p) => p.id === item.product.id)
+    if (localProd) localProd.stock = Math.max(0, localProd.stock - item.qty)
+    const apiProd = apiProducts.value.find((p) => p.id === item.product.id)
+    if (apiProd) {
+      const nextStock = Math.max(0, apiProd.stock - item.qty)
+      saveProductOverride(apiProd.id, { stock: nextStock })
+      apiProducts.value = apiProducts.value.map((p) => (p.id === apiProd.id ? { ...p, stock: nextStock } : p))
+      if (apiMyProducts.value.some((p) => p.id === apiProd.id)) {
+        apiMyProducts.value = apiMyProducts.value.map((p) => (p.id === apiProd.id ? { ...p, stock: nextStock } : p))
+      }
+    }
+  }
   userData.value.cart.splice(0)
+  flushSave()
   notify(acc.id, `Your order${created.length > 1 ? 's' : ''} ${created.map((o) => o.id).join(', ')} ${created.length > 1 ? 'were' : 'was'} placed.`, 'orders')
   void Promise.resolve(replace('/orders')).then(() => openModal('order-success', { order: created[0] }))
   return created
@@ -1506,19 +1532,58 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
 
 async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null): Promise<boolean> {
   const normalizedImages = normalizeProductImages(data.images, data.image)
+  const cleanStock = Math.max(0, Math.floor(Number(data.stock)))
+  const cleanPrice = Number(data.price)
   const cleanData = {
     ...data,
+    price: Number.isFinite(cleanPrice) ? cleanPrice : 0,
+    stock: Number.isFinite(cleanStock) ? cleanStock : 0,
     image: normalizedImages[0] ?? '',
     images: normalizedImages.length ? normalizedImages : undefined,
   }
   if (editing) {
-    Object.assign(editing, cleanData)
+    const activeToken = getApiToken()
+    let updatedFromServer: Product | null = null
+    if (apiEnabled && activeToken) {
+      try {
+        updatedFromServer = await api.updateProduct(activeToken, editing.id, {
+          name: cleanData.name,
+          description: cleanData.description ?? '',
+          price: cleanData.price,
+          stock: cleanData.stock,
+          categoryId: cleanData.categoryId,
+          images: normalizedImages,
+        })
+      } catch {
+        // Keep persistent local override if backend does not support product editing yet.
+      }
+    }
+
+    const patch: Partial<Product> = {
+      ...cleanData,
+      stock: cleanData.stock,
+    }
+    Object.assign(editing, patch)
+    const localTarget = db.products.find((p) => p.id === editing.id)
+    if (localTarget) Object.assign(localTarget, patch)
+
     saveProductImages(editing.id, normalizedImages)
+    saveProductOverride(editing.id, {
+      name: cleanData.name,
+      description: cleanData.description ?? '',
+      price: cleanData.price,
+      stock: cleanData.stock,
+      baseServerStock: updatedFromServer?.stock,
+      category: cleanData.category,
+      categoryId: cleanData.categoryId,
+      condition: cleanData.condition,
+    })
+
     if (apiProducts.value.some((p) => p.id === editing.id)) {
-      apiProducts.value = apiProducts.value.map((p) => (p.id === editing.id ? { ...p, ...cleanData } : p))
+      apiProducts.value = apiProducts.value.map((p) => (p.id === editing.id ? { ...p, ...patch } : p))
     }
     if (apiMyProducts.value.some((p) => p.id === editing.id)) {
-      apiMyProducts.value = apiMyProducts.value.map((p) => (p.id === editing.id ? { ...p, ...cleanData } : p))
+      apiMyProducts.value = apiMyProducts.value.map((p) => (p.id === editing.id ? { ...p, ...patch } : p))
     }
     flushSave()
     showToast('Your listing has been updated.')
@@ -1619,6 +1684,7 @@ async function deleteProduct(product: Product) {
   if (apiEnabled && activeToken) {
     try {
       await api.deleteProduct(activeToken, product.id)
+      clearProductOverride(product.id)
       apiProducts.value = apiProducts.value.filter((p) => p.id !== product.id)
       apiMyProducts.value = apiMyProducts.value.filter((p) => p.id !== product.id)
       void loadCatalog(true, true)
@@ -1631,8 +1697,10 @@ async function deleteProduct(product: Product) {
       return
     }
   }
+  clearProductOverride(product.id)
   const idx = db.products.findIndex((p) => p.id === product.id)
   if (idx !== -1) db.products.splice(idx, 1)
+  flushSave()
   showToast(`${product.name} was deleted.`)
 }
 

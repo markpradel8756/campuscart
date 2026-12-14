@@ -72,11 +72,12 @@ const parseProduct = (v: unknown): Product | null => {
     !isStr(v.category) ||
     !isStr(v.condition) ||
     !isStr(v.store) ||
-    !isStr(v.image) ||
-    !isNum(v.stock)
+    !isStr(v.image)
   ) {
     return null
   }
+  const rawStock = isNum(v.stock) ? v.stock : isNum(v.quantity) ? v.quantity : NaN
+  if (!Number.isFinite(rawStock)) return null
   const parsedImages = list(v.images, (img) => (isStr(img) && img.trim() ? img.trim() : null))
   const images = parsedImages?.length ? parsedImages : v.image.trim() ? [v.image.trim()] : undefined
   return {
@@ -88,7 +89,7 @@ const parseProduct = (v: unknown): Product | null => {
     store: v.store,
     image: v.image.trim() || images?.[0] || '',
     images,
-    stock: Math.max(0, Math.floor(v.stock)),
+    stock: Math.max(0, Math.floor(rawStock)),
     rating: str(v.rating),
     description: isStr(v.description) ? v.description : undefined,
   }

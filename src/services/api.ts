@@ -197,7 +197,7 @@ function productFromApi(value: unknown): Product | null {
   const id = number(item?.id)
   const name = string(item?.name)
   const price = number(item?.price)
-  const stock = number(item?.stock)
+  const stock = number(item?.stock ?? item?.quantity)
   if (!Number.isSafeInteger(id) || id < 1 || !name || !Number.isFinite(price) || price < 0
     || !Number.isSafeInteger(stock) || stock < 0) {
     return null
@@ -766,6 +766,56 @@ export const api = {
     }
 
     return postWithDescription(input.description)
+  },
+  async updateProduct(
+    token: string,
+    id: number,
+    input: {
+      name: string
+      description: string
+      price: number
+      stock: number
+      categoryId?: number
+      images?: string[]
+    },
+  ): Promise<Product | null> {
+    const cleanImages = normalizeProductImages(input.images)
+    const syncImages = cleanImages.length ? await buildSyncableImages(cleanImages) : []
+    const body = {
+      name: input.name,
+      description: syncImages.length
+        ? encodeProductDescription(input.description, syncImages)
+        : input.description,
+      price: input.price,
+      stock: input.stock,
+      ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+    }
+    try {
+      const payload = await request(`/products/${id}`, { method: 'PATCH', token, body })
+      const item = record(payload)?.product ?? payload
+      return productFromApi(item)
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+        return null
+      }
+      if (error instanceof ApiError && (error.status === 413 || error.status === 400) && syncImages.length) {
+        try {
+          const payload = await request(`/products/${id}`, {
+            method: 'PATCH',
+            token,
+            body: { ...body, description: input.description },
+          })
+          const item = record(payload)?.product ?? payload
+          return productFromApi(item)
+        } catch (retryError) {
+          if (retryError instanceof ApiError && (retryError.status === 404 || retryError.status === 405)) {
+            return null
+          }
+          throw retryError
+        }
+      }
+      throw error
+    }
   },
   async deleteProduct(token: string, id: number): Promise<void> {
     await request(`/products/${id}`, { method: 'DELETE', token, ignoreSuccessBody: true })

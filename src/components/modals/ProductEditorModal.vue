@@ -57,7 +57,7 @@ watch(open, (o) => {
           name: p.name,
           description: p.description ?? '',
           price: p.price,
-          stock: p.stock,
+          stock: Number.isFinite(p.stock) ? Math.max(0, Math.floor(p.stock)) : 0,
           category: p.category || defaultCat,
           condition: p.condition || 'Like new',
           images: productImagesOf(p),
@@ -173,11 +173,13 @@ function clearAllPhotos() {
 async function save() {
   if (uploadingImage.value || saving.value) return
   const e: Record<string, string> = {}
-  const price = Number(form.price)
-  const stock = Number(form.stock)
+  const rawPrice = String(form.price).trim()
+  const rawStock = String(form.stock).trim()
+  const price = rawPrice === '' ? NaN : Number(rawPrice)
+  const stock = rawStock === '' ? NaN : Number(rawStock)
   if (!form.name.trim()) e.name = 'Product name is required.'
-  if (form.price === '' || !Number.isFinite(price) || price < 1) e.price = 'Price must be at least ₱1.'
-  if (form.stock === '' || !Number.isInteger(stock) || stock < 0) e.stock = 'Stock must be 0 or more.'
+  if (rawPrice === '' || !Number.isFinite(price) || price < 1) e.price = 'Price must be at least ₱1.'
+  if (rawStock === '' || !Number.isInteger(stock) || stock < 0) e.stock = 'Stock must be a whole number (0 or more).'
 
   // If the seller typed a valid URL and hit Save without clicking "Add URL", include it automatically.
   const pendingUrl = urlInput.value.trim()
@@ -241,8 +243,18 @@ async function save() {
         </label>
         <label class="field">
           <span>Stock</span>
-          <input v-model="form.stock" class="input" type="number" min="0" required inputmode="numeric" :aria-invalid="!!errors.stock" />
-          <span v-if="errors.stock" class="field-error">{{ errors.stock }}</span>
+          <input
+            v-model="form.stock"
+            class="input"
+            type="number"
+            min="0"
+            step="1"
+            required
+            inputmode="numeric"
+            :aria-invalid="!!errors.stock"
+            @input="errors.stock && delete errors.stock"
+          />
+          <span v-if="errors.stock" class="field-error" role="alert">{{ errors.stock }}</span>
         </label>
         <label class="field">
           <span>Category</span>
