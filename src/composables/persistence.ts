@@ -52,7 +52,7 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const oneOf = <T extends string>(v: unknown, list: readonly T[]): v is T => isStr(v) && (list as readonly string[]).includes(v)
 const str = (v: unknown, fallback = '') => (isStr(v) ? v : fallback)
 
-const PAGES: Page[] = ['marketplace', 'cart', 'checkout', 'orders', 'messages', 'notifications', 'profile', 'sell', 'store', 'dashboard', 'products', 'payouts', 'reviews', 'users', 'vendors', 'reports']
+const PAGES: Page[] = ['marketplace', 'cart', 'checkout', 'orders', 'messages', 'notifications', 'profile', 'sell', 'store', 'dashboard', 'products', 'payouts', 'reviews', 'users', 'vendors', 'reports', 'safety']
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Ready for Pickup', 'Completed', 'Cancelled'] as const
 const REPORT_STATUSES = ['Pending', 'Under review', 'Resolved'] as const
 const APP_STATUSES = ['Pending', 'Approved', 'Rejected'] as const

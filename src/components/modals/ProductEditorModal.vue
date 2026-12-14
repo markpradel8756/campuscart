@@ -13,9 +13,10 @@ import {
   productImagesOf,
   readImageFile,
 } from '../../data/constants'
+import { checkProductSafety, type ModerationResult } from '../../data/moderation'
 
 const store = useMarketplace()
-const { modal, apiCategories } = store
+const { modal, apiCategories, isCurrentSellerSuspended, currentSellerSuspension } = store
 const open = computed(() => modal.name === 'product-editor')
 const editing = computed(() => modal.product)
 
@@ -36,6 +37,7 @@ const form = reactive({
 })
 const urlInput = ref('')
 const errors = ref<Record<string, string>>({})
+const safetyAlert = ref<ModerationResult | null>(null)
 const uploadingImage = ref(false)
 const saving = ref(false)
 
@@ -45,6 +47,7 @@ watch(open, (o) => {
   if (!o) return
   if (store.apiEnabled && !apiCategories.value.length) void store.loadCatalog(true)
   errors.value = {}
+  safetyAlert.value = null
   urlInput.value = ''
   uploadingImage.value = false
   saving.value = false
@@ -170,8 +173,16 @@ function clearAllPhotos() {
   clearImageError()
 }
 
+function clearSafetyAlert() {
+  if (safetyAlert.value) safetyAlert.value = null
+}
+
 async function save() {
   if (uploadingImage.value || saving.value) return
+  if (isCurrentSellerSuspended.value) {
+    store.showToast('Your selling privileges are currently suspended due to a safety policy violation.')
+    return
+  }
   const e: Record<string, string> = {}
   const rawPrice = String(form.price).trim()
   const rawStock = String(form.stock).trim()
@@ -194,6 +205,33 @@ async function save() {
 
   errors.value = e
   if (Object.keys(e).length) return
+
+  const moderation = checkProductSafety({
+    name: form.name.trim(),
+    description: form.description.trim(),
+    category: form.category,
+    condition: form.condition,
+  })
+  if (moderation.blocked) {
+    safetyAlert.value = moderation
+    store.logSafetyViolation(
+      {
+        action: editing.value ? 'edit' : 'create',
+        productId: editing.value?.id,
+        name: form.name.trim(),
+        description: form.description.trim(),
+        category: form.category,
+        condition: form.condition,
+        price,
+        stock,
+      },
+      moderation,
+    )
+    store.showToast('Listing blocked: violates CampusCart safety rules. This attempt has been reported to admins.')
+    return
+  }
+
+  safetyAlert.value = null
   const catObj = categoryOptions.value.find((c) => c.name === form.category)
   saving.value = true
   try {
@@ -226,15 +264,56 @@ async function save() {
       <h2 :id="titleId">{{ editing ? 'Edit your find.' : 'List a campus find.' }}</h2>
     </template>
     <form novalidate @submit.prevent="save">
+      <div v-if="isCurrentSellerSuspended" class="safety-warning-box" role="alert">
+        <div class="safety-warning-head">
+          <AppIcon name="alert" :size="18" />
+          <strong>Selling privileges suspended</strong>
+        </div>
+        <p>
+          {{ currentSellerSuspension?.reason || 'Your account has been suspended from creating or editing listings due to a campus safety policy violation.' }}
+          Please contact a CampusCart administrator to request a review.
+        </p>
+      </div>
+
+      <div v-else-if="safetyAlert" class="safety-warning-box" role="alert">
+        <div class="safety-warning-head">
+          <AppIcon name="alert" :size="18" />
+          <strong>Listing blocked — Safety policy violation</strong>
+        </div>
+        <p>
+          This listing violates CampusCart safety rules (prohibited items such as drugs, alcohol, tobacco/vapes, weapons, or dangerous goods are not allowed) and cannot be saved or published.
+        </p>
+        <div class="safety-chips">
+          <span v-for="cat in safetyAlert.categories" :key="cat" class="badge badge-red">{{ cat }}</span>
+          <span v-for="kw in safetyAlert.matchedKeywords" :key="kw" class="keyword-chip">{{ kw }}</span>
+        </div>
+        <small>This attempt has been automatically logged to CampusCart administrators for safety review.</small>
+      </div>
+
       <div class="form-grid">
         <label class="field span-2">
           <span>Product name</span>
-          <input v-model="form.name" class="input" type="text" required :aria-invalid="!!errors.name" />
+          <input
+            v-model="form.name"
+            class="input"
+            type="text"
+            required
+            :disabled="isCurrentSellerSuspended"
+            :aria-invalid="!!errors.name || !!safetyAlert"
+            @input="clearSafetyAlert(); errors.name && delete errors.name"
+          />
           <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
         </label>
         <label class="field span-2">
           <span>Description</span>
-          <textarea v-model="form.description" class="textarea" placeholder="Condition, details, or pickup notes..." />
+          <textarea
+            v-model="form.description"
+            class="textarea"
+            placeholder="Condition, details, or pickup notes..."
+            :disabled="isCurrentSellerSuspended"
+            :aria-invalid="!!safetyAlert"
+            @input="clearSafetyAlert"
+          />
         </label>
         <label class="field">
           <span>Price (₱)</span>
@@ -360,8 +439,8 @@ async function save() {
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" :disabled="saving" @click="store.closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-primary" :disabled="uploadingImage || saving">
-          {{ uploadingImage ? 'Compressing photos…' : saving ? 'Publishing…' : 'Save & publish' }}
+        <button type="submit" class="btn btn-primary" :disabled="uploadingImage || saving || isCurrentSellerSuspended">
+          {{ isCurrentSellerSuspended ? 'Account suspended' : uploadingImage ? 'Compressing photos…' : saving ? 'Publishing…' : 'Save & publish' }}
         </button>
       </div>
     </form>

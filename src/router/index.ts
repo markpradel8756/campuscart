@@ -21,6 +21,7 @@ import ReviewsView from '../views/ReviewsView.vue'
 import UsersView from '../views/UsersView.vue'
 import VendorApprovalsView from '../views/VendorApprovalsView.vue'
 import ProductReportsView from '../views/ProductReportsView.vue'
+import SafetyReportsView from '../views/SafetyReportsView.vue'
 import NotFoundView from '../views/NotFoundView.vue'
 
 /** Who may open a route. Guards redirect everyone else. */
@@ -79,6 +80,7 @@ const routes: RouteRecordRaw[] = [
   admin('/admin', 'dashboard', 'Admin overview', DashboardView),
   admin('/admin/users', 'users', 'Campus users', UsersView),
   admin('/admin/applications', 'vendors', 'Seller applications', VendorApprovalsView),
+  admin('/admin/safety-reports', 'safety', 'Safety reports', SafetyReportsView),
   admin('/admin/reports', 'reports', 'Product reports', ProductReportsView),
   admin('/admin/products', 'products', 'Marketplace products', ProductsView),
   admin('/admin/orders', 'orders', 'All orders', OrdersView),

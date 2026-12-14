@@ -19,6 +19,7 @@ export type Page =
   | 'users'
   | 'vendors'
   | 'reports'
+  | 'safety'
 
 /** Every screen that has its own URL. */
 export type RoutePage = Page | 'product' | 'login' | 'register' | 'forgot-password' | 'not-found'
@@ -88,6 +89,34 @@ export interface ProductReport {
   reason: string
   status: ReportStatus
   reporter: string
+}
+
+export type SafetyReportStatus = 'Pending' | 'Under review' | 'Action taken' | 'Dismissed'
+
+export interface SafetyReport {
+  id: number
+  fromApi?: boolean
+  action: 'create' | 'edit'
+  sellerAccountId?: string
+  sellerApiId?: number
+  sellerName: string
+  sellerEmail: string
+  sellerStudentId: string
+  storeName: string
+  productId?: number
+  productName: string
+  productDescription: string
+  productCategory: string
+  productCondition: string
+  productPrice: number
+  productStock: number
+  categories: string[]
+  matchedKeywords: string[]
+  reason: string
+  status: SafetyReportStatus
+  createdAt: string
+  reviewedAt?: string
+  reviewedBy?: string
 }
 
 export type ApplicationStatus = 'Pending' | 'Approved' | 'Rejected'

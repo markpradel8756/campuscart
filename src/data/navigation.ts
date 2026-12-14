@@ -21,6 +21,7 @@ export const HEADER_NAV: Record<UserRole, NavItem[]> = {
     { label: 'Marketplace', page: 'marketplace', icon: 'home' },
     { label: 'Dashboard', page: 'dashboard', icon: 'dashboard' },
     { label: 'Applications', page: 'vendors', icon: 'store' },
+    { label: 'Safety', page: 'safety', icon: 'alert' },
     { label: 'Reports', page: 'reports', icon: 'flag' },
   ],
 }
@@ -40,6 +41,7 @@ export const SIDEBAR_NAV: Record<'Seller' | 'Admin', NavItem[]> = {
     { label: 'Dashboard', page: 'dashboard', icon: 'dashboard' },
     { label: 'Users', page: 'users', icon: 'users' },
     { label: 'Seller Applications', page: 'vendors', icon: 'store' },
+    { label: 'Safety Reports', page: 'safety', icon: 'alert' },
     { label: 'Product Reports', page: 'reports', icon: 'flag' },
     { label: 'Products', page: 'products', icon: 'box' },
     { label: 'Orders', page: 'orders', icon: 'package' },
@@ -66,13 +68,13 @@ export const BOTTOM_NAV: Record<UserRole, { label: string; icon: string; page: P
     { label: 'Dashboard', icon: 'dashboard', page: 'dashboard' },
     { label: 'Users', icon: 'users', page: 'users' },
     { label: 'Sellers', icon: 'store', page: 'vendors' },
+    { label: 'Safety', icon: 'alert', page: 'safety' },
     { label: 'Reports', icon: 'flag', page: 'reports' },
-    { label: 'Orders', icon: 'package', page: 'orders' },
   ],
 }
 
 /** Pages that render inside the Seller/Admin workspace (sidebar layout). */
 export const WORKSPACE_PAGES: Page[] = [
   'dashboard', 'store', 'products', 'orders', 'messages', 'payouts', 'reviews', 'profile',
-  'users', 'vendors', 'reports', 'notifications',
+  'users', 'vendors', 'reports', 'safety', 'notifications',
 ]

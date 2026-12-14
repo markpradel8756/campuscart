@@ -9,6 +9,7 @@ export function pathFor(page: Page, role: UserRole): string {
       dashboard: '/admin',
       users: '/admin/users',
       vendors: '/admin/applications',
+      safety: '/admin/safety-reports',
       reports: '/admin/reports',
       products: '/admin/products',
       orders: '/admin/orders',
@@ -24,7 +25,7 @@ export function pathFor(page: Page, role: UserRole): string {
   }
   // Seller-only pages always live under /seller; shared pages follow the current view.
   if (['dashboard', 'store', 'products', 'payouts', 'reviews'].includes(page) || role === 'Seller') return sellerMap[page] ?? '/seller'
-  const buyerMap: Partial<Record<Page, string>> = { orders: '/orders', messages: '/messages', notifications: '/notifications', profile: '/profile', users: '/admin/users', vendors: '/admin/applications', reports: '/admin/reports' }
+  const buyerMap: Partial<Record<Page, string>> = { orders: '/orders', messages: '/messages', notifications: '/notifications', profile: '/profile', users: '/admin/users', vendors: '/admin/applications', safety: '/admin/safety-reports', reports: '/admin/reports' }
   return buyerMap[page] ?? '/'
 }
 

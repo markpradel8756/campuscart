@@ -1229,5 +1229,74 @@ a.btn, a.subbar-admin, a.link-btn, a.side-link { text-decoration: none; }
   border-color: #f1d0cd; background: #fffbfa;
 }
 .danger-zone .btn-danger { flex: none; }
+
+/* ───────────────────────── Safety moderation & reports ───────────────────────── */
+.safety-warning-box {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 14px 16px; margin-bottom: 16px;
+  border-radius: 12px; border: 1px solid #f0c6c1; background: var(--red-bg);
+  color: #7c2017; font-size: 12.5px; line-height: 1.5;
+}
+.safety-warning-head { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--red); }
+.safety-warning-box p { margin: 0; }
+.safety-warning-box small { color: #8c3b32; font-size: 11.5px; }
+.safety-attention-icon { background: var(--red-bg); color: var(--red); }
+.safety-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.keyword-chip {
+  display: inline-flex; align-items: center;
+  padding: 2px 8px; border-radius: 6px;
+  background: #fff; border: 1px solid #ecc6c1;
+  color: #8b261d; font-size: 11.5px; font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.dash-safety-panel { margin-top: 20px; }
+.dash-safety-panel .panel-head small { display: block; margin-top: 3px; font-size: 12px; }
+.dash-safety-list { display: flex; flex-direction: column; }
+.dash-safety-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+  padding: 14px 18px; border-top: 1px solid var(--line);
+}
+.dash-safety-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.dash-safety-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
+.dash-safety-seller { margin: 0; font-size: 12px; color: var(--muted); word-break: break-word; }
+.dash-safety-seller strong { color: var(--ink-2); }
+.dash-safety-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: none; }
+.safety-report-card {
+  background: #fff; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px 20px; display: flex; flex-direction: column; gap: 14px;
+}
+.safety-report-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.safety-report-title { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1; }
+.safety-alert-icon {
+  width: 36px; height: 36px; border-radius: 10px; flex: none;
+  display: grid; place-items: center;
+  background: var(--red-bg); color: var(--red);
+}
+.safety-report-title h3 { font-size: 15.5px; font-weight: 700; letter-spacing: -0.025em; margin: 0; }
+.safety-report-title small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.safety-report-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.safety-meta-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  padding: 12px 14px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--line);
+}
+.safety-meta-box { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.safety-meta-box small { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.safety-meta-box strong { font-size: 13px; color: var(--ink); word-break: break-word; }
+.safety-meta-box span { font-size: 12px; color: var(--ink-2); word-break: break-word; }
+.safety-desc { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+.safety-matches { display: flex; flex-direction: column; gap: 10px; }
+.safety-match-group { display: flex; flex-direction: column; gap: 5px; }
+.safety-match-group small { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.safety-reviewed-note { margin: 0; font-size: 11.5px; color: var(--muted); }
+.safety-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--line); }
+
+@media (max-width: 720px) {
+  .safety-meta-grid { grid-template-columns: 1fr; }
+  .dash-safety-row { flex-direction: column; padding: 14px; }
+  .dash-safety-actions { width: 100%; }
+  .dash-safety-actions .btn { flex: 1 1 110px; min-height: 38px; }
+  .safety-report-card { padding: 14px; }
+  .safety-actions .btn { flex: 1 1 130px; min-height: 40px; }
+}
 .danger-eyebrow { color: var(--red); }
 .danger-desc { font-size: 13px; color: var(--ink-2); margin-top: 6px; max-width: 620px; line-height: 1.5; }

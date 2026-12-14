@@ -10,6 +10,8 @@ import type {
   ProductReport,
   ReportStatus,
   Review,
+  SafetyReport,
+  SafetyReportStatus,
   SellerStatus,
   VendorApplication,
 } from '../types'
@@ -379,9 +381,91 @@ function applicationFromApi(value: unknown): VendorApplication | null {
   }
 }
 
+const SAFETY_REPORT_PREFIX = '[SAFETY_VIOLATION]'
+
+export function encodeSafetyReportReason(report: Omit<SafetyReport, 'id' | 'status' | 'fromApi'>): string {
+  const payload = {
+    a: report.action,
+    sa: report.sellerAccountId ?? '',
+    si: report.sellerApiId ?? 0,
+    sn: report.sellerName.slice(0, 80),
+    se: report.sellerEmail.slice(0, 120),
+    sid: report.sellerStudentId.slice(0, 24),
+    st: report.storeName.slice(0, 80),
+    pi: report.productId ?? 0,
+    pn: report.productName.slice(0, 120),
+    pd: report.productDescription.slice(0, 240),
+    pc: report.productCategory.slice(0, 60),
+    pco: report.productCondition.slice(0, 40),
+    pp: report.productPrice,
+    ps: report.productStock,
+    cats: report.categories.slice(0, 5),
+    kw: report.matchedKeywords.slice(0, 8),
+    r: report.reason.slice(0, 240),
+    ts: report.createdAt,
+  }
+  return `${SAFETY_REPORT_PREFIX}${JSON.stringify(payload)}`
+}
+
+function safetyReportFromApiRow(value: unknown): SafetyReport | null {
+  const rep = record(value)
+  if (!rep) return null
+  const reasonRaw = string(rep.reason)
+  if (!reasonRaw.startsWith(SAFETY_REPORT_PREFIX)) return null
+  const id = number(rep.id ?? rep.reportId)
+  if (!Number.isSafeInteger(id)) return null
+  try {
+    const parsed = record(JSON.parse(reasonRaw.slice(SAFETY_REPORT_PREFIX.length)))
+    if (!parsed) return null
+    const reporterObj = record(rep.reporter) ?? record(rep.user)
+    const fallbackName = [string(reporterObj?.firstName), string(reporterObj?.lastName)].filter(Boolean).join(' ')
+      || string(reporterObj?.name)
+      || 'Campus seller'
+    const rawStatus = string(rep.status).toUpperCase()
+    const status: SafetyReportStatus =
+      rawStatus === 'RESOLVED' || rawStatus === 'CLOSED'
+        ? 'Action taken'
+        : rawStatus === 'DISMISSED'
+          ? 'Dismissed'
+          : rawStatus === 'UNDER_REVIEW' || rawStatus === 'IN_REVIEW'
+            ? 'Under review'
+            : 'Pending'
+    const sellerApiId = number(parsed.si)
+    const productId = number(parsed.pi)
+    const price = number(parsed.pp)
+    const stock = number(parsed.ps)
+    return {
+      id,
+      fromApi: true,
+      action: parsed.a === 'edit' ? 'edit' : 'create',
+      sellerAccountId: string(parsed.sa) || undefined,
+      sellerApiId: Number.isSafeInteger(sellerApiId) && sellerApiId > 0 ? sellerApiId : undefined,
+      sellerName: string(parsed.sn) || fallbackName,
+      sellerEmail: string(parsed.se).toLowerCase() || string(reporterObj?.email).toLowerCase(),
+      sellerStudentId: string(parsed.sid),
+      storeName: string(parsed.st) || 'Campus store',
+      productId: Number.isSafeInteger(productId) && productId > 0 ? productId : undefined,
+      productName: string(parsed.pn) || 'Attempted listing',
+      productDescription: string(parsed.pd),
+      productCategory: string(parsed.pc) || 'Uncategorized',
+      productCondition: string(parsed.pco),
+      productPrice: Number.isFinite(price) && price >= 0 ? price : 0,
+      productStock: Number.isSafeInteger(stock) && stock >= 0 ? stock : 0,
+      categories: Array.isArray(parsed.cats) ? parsed.cats.map(string).filter(Boolean) : [],
+      matchedKeywords: Array.isArray(parsed.kw) ? parsed.kw.map(string).filter(Boolean) : [],
+      reason: string(parsed.r) || 'Attempted to list a prohibited item.',
+      status,
+      createdAt: string(parsed.ts) || string(rep.createdAt) || new Date().toISOString(),
+    }
+  } catch {
+    return null
+  }
+}
+
 function reportFromApi(value: unknown): ProductReport | null {
   const rep = record(value)
   if (!rep) return null
+  if (string(rep.reason).startsWith(SAFETY_REPORT_PREFIX)) return null
   const id = number(rep.id ?? rep.reportId)
   if (!Number.isSafeInteger(id)) return null
   const prod = record(rep.product)
@@ -828,6 +912,13 @@ export const api = {
     return listFrom(payload, 'reports', 'items')
       .map(reportFromApi)
       .filter((r): r is ProductReport => r !== null)
+  },
+  async listAdminReports(token: string): Promise<{ productReports: ProductReport[]; safetyReports: SafetyReport[] }> {
+    const payload = await request('/products/admin/reports', { token })
+    const rows = listFrom(payload, 'reports', 'items')
+    const productReports = rows.map(reportFromApi).filter((r): r is ProductReport => r !== null)
+    const safetyReports = rows.map(safetyReportFromApiRow).filter((r): r is SafetyReport => r !== null)
+    return { productReports, safetyReports }
   },
   async resolveReport(token: string, id: number): Promise<void> {
     await request(`/products/admin/reports/${id}/resolve`, { method: 'PATCH', token, ignoreSuccessBody: true })

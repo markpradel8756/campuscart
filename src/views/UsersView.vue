@@ -47,6 +47,22 @@ async function removeUser(u: Account) {
   if (!window.confirm(`Permanently delete ${u.name} (${u.email})?`)) return
   await store.adminDeleteUser(u)
 }
+
+async function toggleSuspendUser(u: Account) {
+  if (store.isSellerSuspended(u.email, u.apiId)) {
+    if (!window.confirm(`Reinstate selling privileges for ${u.name} (${u.email})?`)) return
+    store.unsuspendSellerAccount({ email: u.email, apiId: u.apiId, name: u.name })
+    return
+  }
+  if (!window.confirm(`Suspend ${u.name} (${u.email}) from creating or editing listings?`)) return
+  await store.suspendSellerAccount({
+    email: u.email,
+    apiId: u.apiId,
+    accountId: u.id,
+    name: u.name,
+    reason: 'Suspended by administrator.',
+  })
+}
 </script>
 
 <template>
@@ -102,8 +118,15 @@ async function removeUser(u: Account) {
             <td data-label="Role"><span class="badge" :class="roleBadgeClass(u)">{{ roleLabel(u) }}</span></td>
             <td>
               <div class="table-actions">
-                <span class="verified"><AppIcon name="check-circle" :size="14" />Active</span>
-                <template v-if="u.email.toLowerCase() !== currentAccount?.email.toLowerCase()">
+                <span v-if="store.isSellerSuspended(u.email, u.apiId)" class="badge badge-red">Suspended</span>
+                <span v-else class="verified"><AppIcon name="check-circle" :size="14" />Active</span>
+                <template v-if="!u.isAdmin && u.email.toLowerCase() !== currentAccount?.email.toLowerCase()">
+                  <template v-if="u.sellerStatus === 'approved' || store.isSellerSuspended(u.email, u.apiId)">
+                    <span class="muted" aria-hidden="true">·</span>
+                    <button type="button" class="link-btn" @click="toggleSuspendUser(u)">
+                      {{ store.isSellerSuspended(u.email, u.apiId) ? 'Reinstate' : 'Suspend' }}
+                    </button>
+                  </template>
                   <span class="muted" aria-hidden="true">·</span>
                   <button type="button" class="link-btn" style="color: var(--red)" @click="removeUser(u)">
                     Remove

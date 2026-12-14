@@ -14,11 +14,14 @@ const tone = computed(() => {
     case 'Completed':
     case 'Approved':
     case 'Resolved':
+    case 'Action taken':
     case 'Published':
       return ''
     case 'Cancelled':
     case 'Rejected':
+    case 'Suspended':
       return 'badge-red'
+    case 'Dismissed':
     default:
       return 'badge-gray'
   }

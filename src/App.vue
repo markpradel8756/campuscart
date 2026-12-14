@@ -31,12 +31,12 @@ import { safeRedirect } from './router/paths'
 
 const store = useMarketplace()
 const router = useRouter()
-const { role, currentPage, modal, mobileMenuOpen, pendingApplications, openReports, pendingOrders } = store
+const { role, currentPage, modal, mobileMenuOpen, pendingApplications, openReports, openSafetyReports, pendingOrders } = store
 
 const sidebarItems = computed(() => (role.value === 'Buyer' ? [] : SIDEBAR_NAV[role.value]))
 const sidebarCounts = computed<Partial<Record<Page, number>>>(() =>
   role.value === 'Admin'
-    ? { vendors: pendingApplications.value, reports: openReports.value }
+    ? { vendors: pendingApplications.value, safety: openSafetyReports.value, reports: openReports.value }
     : { orders: pendingOrders.value },
 )
 const activePage = computed(() => currentPage.value as Page)

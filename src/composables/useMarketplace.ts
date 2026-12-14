@@ -15,16 +15,20 @@ import type {
   ReportStatus,
   Review,
   RoutePage,
+  SafetyReport,
+  SafetyReportStatus,
   SortOption,
   UserData,
   UserRole,
   VendorApplication,
 } from '../types'
 import { CAMPUSES, DEPARTMENTS, createUserData, normalizeProductImages } from '../data/constants'
+import { checkProductSafety, type ModerationResult } from '../data/moderation'
 import { STORAGE_KEY, loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
-import { api, ApiError, apiEnabled } from '../services/api'
+import { api, ApiError, apiEnabled, encodeSafetyReportReason } from '../services/api'
 import {
+  addLocalSafetyReport,
   adminDataError,
   adminDataStatus,
   adminApplicationsError,
@@ -38,6 +42,7 @@ import {
   apiProducts,
   apiProfile,
   apiReports,
+  apiSafetyReports,
   apiStoreOrders,
   apiStoreReviews,
   apiStores,
@@ -45,32 +50,41 @@ import {
   clearApiAccountCacheForEmail,
   clearProductOverride,
   clearRejectedApplication,
+  clearSuspendedSeller,
   ensureSellerStore,
   getApiToken,
   getRejectedApplicationForEmail,
+  getSafetyStatusOverlay,
   getSavedApprovedApplications,
+  getSuspendedSellerRecord,
   hasApiToken,
   hasOrderOverride,
   isEmailRegisteredLocally,
+  isSellerSuspendedRecord,
   isUserRemoved,
   loadAdminApplications,
   loadAdminData,
   loadBuyerData,
   loadCatalog,
   loadSellerData,
+  localSafetyReports,
   mergeOrderOverrides,
   purgeApiAccountCache,
   readApiProfileCache,
   recordApprovedApplication,
   recordRejectedApplication,
   recordRemovedUser,
+  recordSuspendedSeller,
   refreshAccountStatus,
+  safetyReportKey,
+  safetyReportsVersion,
   saveApiCollege,
   saveApiProfileCache,
   saveOrderOverride,
   savePendingStoreName,
   saveProductImages,
   saveProductOverride,
+  saveSafetyReportStatus,
   setApiSession,
 } from './apiState'
 
@@ -188,6 +202,33 @@ const reports = computed<ProductReport[]>(() => {
   if (!apiEnabled || !apiReports.value.length) return db.reports
   const ids = new Set(apiReports.value.map((r) => r.id))
   return [...apiReports.value, ...db.reports.filter((r) => !r.fromApi && !ids.has(r.id))]
+})
+
+const safetyReports = computed<SafetyReport[]>(() => {
+  void safetyReportsVersion.value
+  const merged: SafetyReport[] = []
+  const seenIds = new Set<number>()
+  const seenKeys = new Set<string>()
+  const addReport = (raw: SafetyReport) => {
+    const key = safetyReportKey(raw)
+    if (seenIds.has(raw.id) || seenKeys.has(key)) return
+    seenIds.add(raw.id)
+    seenKeys.add(key)
+    const overlay = getSafetyStatusOverlay(raw)
+    merged.push(
+      overlay
+        ? {
+            ...raw,
+            status: overlay.status,
+            reviewedAt: overlay.reviewedAt ?? raw.reviewedAt,
+            reviewedBy: overlay.reviewedBy ?? raw.reviewedBy,
+          }
+        : raw,
+    )
+  }
+  for (const r of apiSafetyReports.value) addReport(r)
+  for (const r of localSafetyReports.value) addReport(r)
+  return merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 })
 
 function reviewDedupKey(r: Review): string {
@@ -445,6 +486,15 @@ const storeReviews = computed(() => {
 
 const pendingApplications = computed(() => vendors.value.filter((v) => v.status === 'Pending').length)
 const openReports = computed(() => reports.value.filter((r) => r.status !== 'Resolved').length)
+const openSafetyReports = computed(() =>
+  safetyReports.value.filter((r) => r.status === 'Pending' || r.status === 'Under review').length,
+)
+const currentSellerSuspension = computed(() => {
+  const acc = currentAccount.value
+  if (!acc) return null
+  return getSuspendedSellerRecord(acc.email, acc.apiId)
+})
+const isCurrentSellerSuspended = computed(() => currentSellerSuspension.value !== null)
 const pendingOrders = computed(() => storeOrders.value.filter((o) => o.status === 'Pending').length)
 const completedOrders = computed(() => storeOrders.value.filter((o) => o.status === 'Completed').length)
 const lowStockProducts = computed(() => myProducts.value.filter((p) => p.stock <= 2))
@@ -1530,10 +1580,192 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
   showToast(status === 'Approved' ? `${app.name} was approved.` : `${app.name}'s application was rejected.`)
 }
 
+let safetyReportSeq = 0
+
+function logSafetyViolation(
+  attempt: {
+    action: 'create' | 'edit'
+    productId?: number
+    name: string
+    description: string
+    category: string
+    condition: string
+    price: number
+    stock: number
+  },
+  moderation: ModerationResult,
+): SafetyReport {
+  const acc = currentAccount.value
+  const sellerEmail = acc?.email ? normalizeEmail(acc.email) : ''
+  const sellerName = acc?.name || sellerEmail || 'Campus seller'
+  const sellerStudentId = acc?.studentNumber || ''
+  const sellerStore = acc?.storeName || storeName.value || 'Campus store'
+  const createdAt = new Date().toISOString()
+
+  safetyReportSeq = (safetyReportSeq + 1) % 1000
+  const id = Date.now() * 1000 + safetyReportSeq
+  const report: SafetyReport = {
+    id,
+    fromApi: false,
+    action: attempt.action,
+    sellerAccountId: acc?.id,
+    sellerApiId: acc?.apiId,
+    sellerName,
+    sellerEmail,
+    sellerStudentId,
+    storeName: sellerStore,
+    productId: attempt.productId,
+    productName: attempt.name.trim() || 'Untitled listing',
+    productDescription: attempt.description.trim(),
+    productCategory: attempt.category || 'Uncategorized',
+    productCondition: attempt.condition || '',
+    productPrice: Number.isFinite(attempt.price) ? attempt.price : 0,
+    productStock: Number.isSafeInteger(attempt.stock) && attempt.stock >= 0 ? attempt.stock : 0,
+    categories: moderation.categories,
+    matchedKeywords: moderation.matchedKeywords,
+    reason: moderation.reason,
+    status: 'Pending',
+    createdAt,
+  }
+
+  addLocalSafetyReport(report)
+
+  // Also sync via the backend reports endpoint so admins on other devices receive it live.
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    const anchorProductId =
+      (attempt.productId && attempt.productId > 0 ? attempt.productId : undefined) ??
+      apiMyProducts.value[0]?.id ??
+      apiProducts.value[0]?.id
+    if (anchorProductId) {
+      const encoded = encodeSafetyReportReason({
+        action: report.action,
+        sellerAccountId: report.sellerAccountId,
+        sellerApiId: report.sellerApiId,
+        sellerName: report.sellerName,
+        sellerEmail: report.sellerEmail,
+        sellerStudentId: report.sellerStudentId,
+        storeName: report.storeName,
+        productId: report.productId,
+        productName: report.productName,
+        productDescription: report.productDescription,
+        productCategory: report.productCategory,
+        productCondition: report.productCondition,
+        productPrice: report.productPrice,
+        productStock: report.productStock,
+        categories: report.categories,
+        matchedKeywords: report.matchedKeywords,
+        reason: report.reason,
+        createdAt: report.createdAt,
+      })
+      void api.reportProduct(activeToken, anchorProductId, encoded).catch(() => {})
+    }
+  }
+
+  return report
+}
+
+async function setSafetyReportStatus(report: SafetyReport, status: SafetyReportStatus) {
+  const reviewer = currentAccount.value?.name || 'Admin'
+  saveSafetyReportStatus(report, status, reviewer)
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken && report.fromApi && (status === 'Action taken' || status === 'Dismissed')) {
+    try {
+      await api.resolveReport(activeToken, report.id)
+      void loadAdminData(true, true)
+    } catch {
+      // Local status overlay already persisted.
+    }
+  }
+  const label =
+    status === 'Under review'
+      ? 'Safety report marked under review.'
+      : status === 'Action taken'
+        ? 'Safety report marked as action taken.'
+        : status === 'Dismissed'
+          ? 'Safety report dismissed.'
+          : 'Safety report reopened.'
+  showToast(label)
+}
+
+function isSellerSuspended(email: string, apiId?: number): boolean {
+  return isSellerSuspendedRecord(email, apiId)
+}
+
+async function suspendSellerAccount(target: {
+  email: string
+  apiId?: number
+  accountId?: string
+  name?: string
+  reason?: string
+  report?: SafetyReport
+}) {
+  if (!target.email.trim()) return
+  recordSuspendedSeller({
+    email: target.email,
+    apiId: target.apiId,
+    accountId: target.accountId,
+    name: target.name,
+    reason: target.reason,
+  })
+  if (target.report) {
+    await setSafetyReportStatus(target.report, 'Action taken')
+  }
+  const matchedAcc = db.accounts.find((a) => normalizeEmail(a.email) === normalizeEmail(target.email))
+  if (matchedAcc) {
+    notify(
+      matchedAcc.id,
+      'Your seller privileges have been suspended by an administrator due to a safety policy violation.',
+      'dashboard',
+    )
+    flushSave()
+  }
+  showToast(`${target.name || target.email} has been suspended from selling.`)
+}
+
+function unsuspendSellerAccount(target: { email: string; apiId?: number; name?: string }) {
+  clearSuspendedSeller(target.email, target.apiId)
+  const matchedAcc = db.accounts.find((a) => normalizeEmail(a.email) === normalizeEmail(target.email))
+  if (matchedAcc) {
+    notify(matchedAcc.id, 'Your seller privileges have been reinstated by an administrator.', 'dashboard')
+    flushSave()
+  }
+  showToast(`${target.name || target.email}'s selling privileges were reinstated.`)
+}
+
 async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null): Promise<boolean> {
-  const normalizedImages = normalizeProductImages(data.images, data.image)
+  if (isCurrentSellerSuspended.value) {
+    showToast('Your selling privileges are currently suspended due to a safety policy violation.')
+    return false
+  }
+
   const cleanStock = Math.max(0, Math.floor(Number(data.stock)))
   const cleanPrice = Number(data.price)
+  const moderation = checkProductSafety({
+    name: data.name,
+    description: data.description,
+    category: data.category,
+    condition: data.condition,
+  })
+  if (moderation.blocked) {
+    logSafetyViolation(
+      {
+        action: editing ? 'edit' : 'create',
+        productId: editing?.id,
+        name: data.name,
+        description: data.description ?? '',
+        category: data.category,
+        condition: data.condition,
+        price: Number.isFinite(cleanPrice) ? cleanPrice : 0,
+        stock: Number.isFinite(cleanStock) ? cleanStock : 0,
+      },
+      moderation,
+    )
+    showToast('Listing blocked: violates CampusCart safety rules. This attempt has been reported to admins.')
+    return false
+  }
+
+  const normalizedImages = normalizeProductImages(data.images, data.image)
   const cleanData = {
     ...data,
     price: Number.isFinite(cleanPrice) ? cleanPrice : 0,
@@ -1765,15 +1997,15 @@ export function useMarketplace() {
   return {
     apiEnabled, apiCategories, apiStores, apiPayouts, adminDataStatus, adminDataError,
     adminApplicationsStatus, adminApplicationsError, hasApiToken,
-    products, cart, orders, reports, vendors, approvedVendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
+    products, cart, orders, reports, safetyReports, vendors, approvedVendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
-    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication, rejectedApplication, unsubmittedApplication, unconfirmedPendingApplication,
-    hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,
+    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, isCurrentSellerSuspended, currentSellerSuspension, storeName, myApplication, rejectedApplication, unsubmittedApplication, unconfirmedPendingApplication,
+    hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports, openSafetyReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
     finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, isEmailAlreadyRegistered, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, confirmOrder, isOrderItemReviewed, getUnreviewedItems, isOrderFullyReviewed, getReviewableOrderForProduct, submitReview, openModal, closeModal, submitApplication,
-    cancelApplication, decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, sendMessage, markNotificationRead, markAllRead,
+    cancelApplication, decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, logSafetyViolation, setSafetyReportStatus, isSellerSuspended, suspendSellerAccount, unsuspendSellerAccount, sendMessage, markNotificationRead, markAllRead,
   }
 }

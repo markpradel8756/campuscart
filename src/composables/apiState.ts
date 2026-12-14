@@ -1,7 +1,20 @@
 import { ref, shallowRef } from 'vue'
 import { api, ApiError, apiEnabled } from '../services/api'
 import type { ApiCategory, ApiPayout, ApiProfile, ApiStore } from '../services/api'
-import type { Account, AppNotification, GCashPaymentDetails, Order, OrderStatus, Product, ProductReport, Review, SellerStatus, VendorApplication } from '../types'
+import type {
+  Account,
+  AppNotification,
+  GCashPaymentDetails,
+  Order,
+  OrderStatus,
+  Product,
+  ProductReport,
+  Review,
+  SafetyReport,
+  SafetyReportStatus,
+  SellerStatus,
+  VendorApplication,
+} from '../types'
 import { isCollege, type College } from '../data/colleges'
 import { normalizeProductImages } from '../data/constants'
 
@@ -16,6 +29,7 @@ export const catalogError = ref('')
 export const apiUsers = shallowRef<Account[]>([])
 export const apiApplications = shallowRef<VendorApplication[]>([])
 export const apiReports = shallowRef<ProductReport[]>([])
+export const apiSafetyReports = shallowRef<SafetyReport[]>([])
 export const apiMyProducts = shallowRef<Product[]>([])
 export const apiMyOrders = shallowRef<Order[]>([])
 export const apiStoreOrders = shallowRef<Order[]>([])
@@ -47,8 +61,258 @@ const productImagesKey = 'campuscart-product-images'
 const productUpdatesKey = 'campuscart-product-updates'
 const removedUsersKey = 'campuscart-removed-users'
 const orderUpdatesKey = 'campuscart-order-updates'
+const safetyReportsKey = 'campuscart-safety-reports'
+const safetyStatusesKey = 'campuscart-safety-report-statuses'
+const suspendedSellersKey = 'campuscart-suspended-sellers'
 export const rejectedAppsVersion = ref(0)
 export const approvedAppsVersion = ref(0)
+export const safetyReportsVersion = ref(0)
+export const suspendedSellersVersion = ref(0)
+
+export interface SuspendedSellerRecord {
+  email: string
+  apiId?: number
+  accountId?: string
+  name: string
+  reason: string
+  suspendedAt: string
+}
+
+const VALID_SAFETY_STATUSES = new Set<SafetyReportStatus>(['Pending', 'Under review', 'Action taken', 'Dismissed'])
+
+function readLocalSafetyReports(): SafetyReport[] {
+  try {
+    const raw = localStorage.getItem(safetyReportsKey)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const out: SafetyReport[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const r = item as Partial<SafetyReport>
+      if (typeof r.id !== 'number' || typeof r.productName !== 'string') continue
+      const status = typeof r.status === 'string' && VALID_SAFETY_STATUSES.has(r.status as SafetyReportStatus)
+        ? (r.status as SafetyReportStatus)
+        : 'Pending'
+      out.push({
+        id: r.id,
+        fromApi: r.fromApi === true,
+        action: r.action === 'edit' ? 'edit' : 'create',
+        sellerAccountId: typeof r.sellerAccountId === 'string' ? r.sellerAccountId : undefined,
+        sellerApiId: typeof r.sellerApiId === 'number' && Number.isSafeInteger(r.sellerApiId) ? r.sellerApiId : undefined,
+        sellerName: typeof r.sellerName === 'string' ? r.sellerName : 'Campus seller',
+        sellerEmail: typeof r.sellerEmail === 'string' ? r.sellerEmail.trim().toLowerCase() : '',
+        sellerStudentId: typeof r.sellerStudentId === 'string' ? r.sellerStudentId : '',
+        storeName: typeof r.storeName === 'string' ? r.storeName : 'Campus store',
+        productId: typeof r.productId === 'number' && Number.isSafeInteger(r.productId) ? r.productId : undefined,
+        productName: r.productName,
+        productDescription: typeof r.productDescription === 'string' ? r.productDescription : '',
+        productCategory: typeof r.productCategory === 'string' ? r.productCategory : 'Uncategorized',
+        productCondition: typeof r.productCondition === 'string' ? r.productCondition : '',
+        productPrice: typeof r.productPrice === 'number' && Number.isFinite(r.productPrice) ? r.productPrice : 0,
+        productStock: typeof r.productStock === 'number' && Number.isSafeInteger(r.productStock) ? r.productStock : 0,
+        categories: Array.isArray(r.categories) ? r.categories.filter((c): c is string => typeof c === 'string') : [],
+        matchedKeywords: Array.isArray(r.matchedKeywords) ? r.matchedKeywords.filter((k): k is string => typeof k === 'string') : [],
+        reason: typeof r.reason === 'string' ? r.reason : 'Blocked prohibited listing.',
+        status,
+        createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date().toISOString(),
+        reviewedAt: typeof r.reviewedAt === 'string' ? r.reviewedAt : undefined,
+        reviewedBy: typeof r.reviewedBy === 'string' ? r.reviewedBy : undefined,
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+export const localSafetyReports = shallowRef<SafetyReport[]>(readLocalSafetyReports())
+
+function writeLocalSafetyReports(list: SafetyReport[]) {
+  localSafetyReports.value = list
+  try {
+    localStorage.setItem(safetyReportsKey, JSON.stringify(list))
+  } catch {
+    // Ignore storage errors.
+  }
+  safetyReportsVersion.value++
+}
+
+export function addLocalSafetyReport(report: SafetyReport) {
+  const current = readLocalSafetyReports()
+  const next = [report, ...current.filter((r) => r.id !== report.id)].slice(0, 150)
+  writeLocalSafetyReports(next)
+}
+
+interface SafetyStatusOverlay {
+  status: SafetyReportStatus
+  reviewedAt?: string
+  reviewedBy?: string
+}
+
+function readSafetyStatusOverlays(): Record<string, SafetyStatusOverlay> {
+  try {
+    const raw = localStorage.getItem(safetyStatusesKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: Record<string, SafetyStatusOverlay> = {}
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!v || typeof v !== 'object') continue
+        const obj = v as Partial<SafetyStatusOverlay>
+        if (typeof obj.status === 'string' && VALID_SAFETY_STATUSES.has(obj.status as SafetyReportStatus)) {
+          out[k] = {
+            status: obj.status as SafetyReportStatus,
+            reviewedAt: typeof obj.reviewedAt === 'string' ? obj.reviewedAt : undefined,
+            reviewedBy: typeof obj.reviewedBy === 'string' ? obj.reviewedBy : undefined,
+          }
+        }
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function safetyReportKey(r: Pick<SafetyReport, 'sellerEmail' | 'productName' | 'createdAt'>): string {
+  const minute = r.createdAt ? r.createdAt.slice(0, 16) : ''
+  return `${r.sellerEmail.trim().toLowerCase()}|${r.productName.trim().toLowerCase()}|${minute}`
+}
+
+export function saveSafetyReportStatus(report: SafetyReport, status: SafetyReportStatus, reviewedBy = 'Admin') {
+  const reviewedAt = new Date().toISOString()
+  const currentLocal = readLocalSafetyReports()
+  const key = safetyReportKey(report)
+  let updatedLocal = false
+  const nextLocal = currentLocal.map((item) => {
+    if (item.id === report.id || safetyReportKey(item) === key) {
+      updatedLocal = true
+      return { ...item, status, reviewedAt, reviewedBy }
+    }
+    return item
+  })
+  if (updatedLocal) writeLocalSafetyReports(nextLocal)
+
+  try {
+    const overlays = readSafetyStatusOverlays()
+    overlays[String(report.id)] = { status, reviewedAt, reviewedBy }
+    overlays[key] = { status, reviewedAt, reviewedBy }
+    localStorage.setItem(safetyStatusesKey, JSON.stringify(overlays))
+  } catch {
+    // Ignore storage errors.
+  }
+
+  if (apiSafetyReports.value.length) {
+    apiSafetyReports.value = apiSafetyReports.value.map((item) =>
+      item.id === report.id || safetyReportKey(item) === key
+        ? { ...item, status, reviewedAt, reviewedBy }
+        : item,
+    )
+  }
+  safetyReportsVersion.value++
+}
+
+export function getSafetyStatusOverlay(report: SafetyReport): SafetyStatusOverlay | null {
+  void safetyReportsVersion.value
+  const overlays = readSafetyStatusOverlays()
+  return overlays[String(report.id)] ?? overlays[safetyReportKey(report)] ?? null
+}
+
+function readSuspendedSellersMap(): Record<string, SuspendedSellerRecord> {
+  try {
+    const raw = localStorage.getItem(suspendedSellersKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: Record<string, SuspendedSellerRecord> = {}
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!v || typeof v !== 'object') continue
+        const obj = v as Partial<SuspendedSellerRecord>
+        const email = typeof obj.email === 'string' ? obj.email.trim().toLowerCase() : k.trim().toLowerCase()
+        if (!email) continue
+        out[email] = {
+          email,
+          apiId: typeof obj.apiId === 'number' && Number.isSafeInteger(obj.apiId) ? obj.apiId : undefined,
+          accountId: typeof obj.accountId === 'string' ? obj.accountId : undefined,
+          name: typeof obj.name === 'string' ? obj.name : email,
+          reason: typeof obj.reason === 'string' ? obj.reason : 'Suspended for a campus safety policy violation.',
+          suspendedAt: typeof obj.suspendedAt === 'string' ? obj.suspendedAt : new Date().toISOString(),
+        }
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function recordSuspendedSeller(input: {
+  email: string
+  apiId?: number
+  accountId?: string
+  name?: string
+  reason?: string
+}) {
+  const email = input.email.trim().toLowerCase()
+  if (!email) return
+  const map = readSuspendedSellersMap()
+  map[email] = {
+    email,
+    apiId: input.apiId,
+    accountId: input.accountId,
+    name: input.name?.trim() || email,
+    reason: input.reason?.trim() || 'Suspended for attempting to list prohibited items.',
+    suspendedAt: new Date().toISOString(),
+  }
+  try {
+    localStorage.setItem(suspendedSellersKey, JSON.stringify(map))
+  } catch {
+    // Ignore storage errors.
+  }
+  suspendedSellersVersion.value++
+}
+
+export function clearSuspendedSeller(email: string, apiId?: number) {
+  const normalized = email.trim().toLowerCase()
+  const map = readSuspendedSellersMap()
+  let changed = false
+  if (normalized && normalized in map) {
+    delete map[normalized]
+    changed = true
+  }
+  if (apiId) {
+    for (const [k, rec] of Object.entries(map)) {
+      if (rec.apiId === apiId) {
+        delete map[k]
+        changed = true
+      }
+    }
+  }
+  if (changed) {
+    try {
+      localStorage.setItem(suspendedSellersKey, JSON.stringify(map))
+    } catch {
+      // Ignore storage errors.
+    }
+    suspendedSellersVersion.value++
+  }
+}
+
+export function getSuspendedSellerRecord(email: string, apiId?: number): SuspendedSellerRecord | null {
+  void suspendedSellersVersion.value
+  const map = readSuspendedSellersMap()
+  const normalized = email.trim().toLowerCase()
+  if (normalized && map[normalized]) return map[normalized]!
+  if (apiId) {
+    return Object.values(map).find((rec) => rec.apiId === apiId) ?? null
+  }
+  return null
+}
+
+export function isSellerSuspendedRecord(email: string, apiId?: number): boolean {
+  return getSuspendedSellerRecord(email, apiId) !== null
+}
 
 export interface OrderOverride {
   status?: OrderStatus
@@ -737,7 +1001,7 @@ export function loadAdminData(force = false, silent = false): Promise<void> {
     try {
       const [usersRes, reportsRes, storesRes, productsRes] = await Promise.allSettled([
         api.listUsers(activeToken),
-        api.listReports(activeToken),
+        api.listAdminReports(activeToken),
         api.listStores(),
         api.listProducts(),
       ])
@@ -748,7 +1012,10 @@ export function loadAdminData(force = false, silent = false): Promise<void> {
       if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value.filter((u) => !isUserRemoved(u.apiId, u.email))
       else errors.push(usersRes.reason instanceof Error ? usersRes.reason.message : 'Could not load users.')
 
-      if (reportsRes.status === 'fulfilled') apiReports.value = reportsRes.value
+      if (reportsRes.status === 'fulfilled') {
+        apiReports.value = reportsRes.value.productReports
+        apiSafetyReports.value = reportsRes.value.safetyReports
+      }
       else errors.push(reportsRes.reason instanceof Error ? reportsRes.reason.message : 'Could not load reports.')
 
       if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
@@ -1103,6 +1370,15 @@ export function syncApiStateFromStorage(key: string | null) {
     if (apiApplications.value.length) {
       apiApplications.value = apiApplications.value.filter((app) => !isUserRemoved(undefined, app.email))
     }
+  }
+
+  if (key === null || key === safetyReportsKey || key === safetyStatusesKey) {
+    localSafetyReports.value = readLocalSafetyReports()
+    safetyReportsVersion.value++
+  }
+
+  if (key === null || key === suspendedSellersKey) {
+    suspendedSellersVersion.value++
   }
 
   if (
@@ -1590,6 +1866,7 @@ export function setApiSession(newToken: string, profile: ApiProfile | null, opti
     sessionStatus.value = 'ready'
     apiUsers.value = []
     apiReports.value = []
+    apiSafetyReports.value = []
     apiMyProducts.value = []
     apiMyOrders.value = []
     apiStoreOrders.value = []
