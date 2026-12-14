@@ -6,7 +6,7 @@ import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 import { useLiveSync } from '../composables/useLiveSync'
 import { api, ApiError } from '../services/api'
-import { getApiToken } from '../composables/apiState'
+import { getApiToken, markConversationRead } from '../composables/apiState'
 import { initialsOf } from '../data/constants'
 
 const store = useMarketplace()
@@ -69,6 +69,9 @@ async function loadThread(otherId: number, options: { silent?: boolean; forceScr
     const incoming = await api.getConversation(token, otherId, myId)
     if (reqId !== threadRequestId || activeReceiverId.value !== otherId) return
 
+    const maxIncomingId = incoming.reduce((max, m) => (!m.fromMe && m.id > max ? m.id : max), 0)
+    if (maxIncomingId > 0) markConversationRead(otherId, maxIncomingId)
+
     const incomingLastId = incoming[incoming.length - 1]?.id
     const changed = incoming.length !== prevCount || incomingLastId !== prevLastId
     if (options.silent && !changed) return
@@ -113,6 +116,11 @@ function initFromQuery() {
 }
 
 onMounted(async () => {
+  for (const n of store.notifications.value) {
+    if (!n.read && (n.target === 'messages' || /\bmessage\b|\bchat\b/i.test(n.text))) {
+      store.markNotificationRead(n)
+    }
+  }
   if (!apiStores.value.length) await store.loadCatalog()
   initFromQuery()
 })

@@ -8,7 +8,7 @@ import { BOTTOM_NAV, HEADER_NAV, SIDEBAR_NAV } from '../data/navigation'
 import type { Page } from '../types'
 
 const store = useMarketplace()
-const { role, currentPage, selectedProduct, mobileMenuOpen, isGuest, isAdmin, isApprovedSeller, currentAccount } = store
+const { role, currentPage, selectedProduct, mobileMenuOpen, isGuest, isAdmin, isApprovedSeller, currentAccount, hasUnreadMessages } = store
 
 const drawerItems = computed(() =>
   role.value === 'Buyer'
@@ -122,7 +122,7 @@ watch(mobileMenuOpen, (open) => {
     >
       <AppIcon :name="item.icon" :size="20" />
       {{ item.label }}
-      <span v-if="item.page === 'messages' && !isGuest" class="dot-yellow nav-dot" aria-hidden="true" />
+      <span v-if="item.page === 'messages' && !isGuest && hasUnreadMessages" class="dot-yellow nav-dot" aria-hidden="true" />
     </button>
   </nav>
 </template>

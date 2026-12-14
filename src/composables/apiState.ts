@@ -37,6 +37,7 @@ export const apiStoreOrders = shallowRef<Order[]>([])
 export const apiPayouts = shallowRef<ApiPayout[]>([])
 export const apiStoreReviews = shallowRef<Review[]>([])
 export const apiNotifications = shallowRef<AppNotification[]>([])
+export const unreadMessageCount = ref(0)
 
 export const adminDataStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 export const adminDataError = ref('')
@@ -1317,6 +1318,115 @@ export function loadSellerData(): Promise<void> {
   return sellerDataInFlight
 }
 
+let messageCheckInFlight: Promise<void> | undefined
+const latestIncomingByPartner = new Map<number, number>()
+
+function seenMessagesKey(email: string) {
+  return `campuscart-seen-messages:${normalizeEmail(email)}`
+}
+
+function readSeenMessages(email: string): Record<string, number> {
+  if (!email.trim()) return {}
+  try {
+    const raw = localStorage.getItem(seenMessagesKey(email))
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: Record<string, number> = {}
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) out[k] = v
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function recomputeUnreadMessageCount() {
+  const email = apiProfile.value?.email
+  if (!email) {
+    unreadMessageCount.value = 0
+    return
+  }
+  const seen = readSeenMessages(email)
+  let unread = 0
+  for (const [partnerId, latestIncomingId] of latestIncomingByPartner.entries()) {
+    if (latestIncomingId > (seen[String(partnerId)] ?? 0)) unread++
+  }
+  unreadMessageCount.value = unread
+}
+
+export function markConversationRead(otherUserId: number, latestIncomingId: number) {
+  const email = apiProfile.value?.email
+  if (!email || !Number.isSafeInteger(otherUserId) || otherUserId <= 0) return
+  if (Number.isSafeInteger(latestIncomingId) && latestIncomingId > 0) {
+    const prevLatest = latestIncomingByPartner.get(otherUserId) ?? 0
+    if (latestIncomingId > prevLatest) latestIncomingByPartner.set(otherUserId, latestIncomingId)
+    const seen = readSeenMessages(email)
+    const prevSeen = seen[String(otherUserId)] ?? 0
+    if (latestIncomingId > prevSeen) {
+      seen[String(otherUserId)] = latestIncomingId
+      try {
+        localStorage.setItem(seenMessagesKey(email), JSON.stringify(seen))
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  }
+  recomputeUnreadMessageCount()
+}
+
+export function checkUnreadMessages(): Promise<void> {
+  const activeToken = getApiToken()
+  const profile = apiProfile.value
+  const myId = Number(profile?.id)
+  if (!apiEnabled || !activeToken || !profile || !Number.isSafeInteger(myId) || myId <= 0) {
+    unreadMessageCount.value = 0
+    return Promise.resolve()
+  }
+  if (messageCheckInFlight) return messageCheckInFlight
+
+  const savedToken = activeToken
+  const partnerIds = new Set<number>()
+  for (const s of apiStores.value) {
+    if (s.ownerId && s.ownerId !== myId) partnerIds.add(s.ownerId)
+  }
+  for (const o of apiStoreOrders.value) {
+    const buyerNum = Number(o.buyerId.replace(/^api-/, ''))
+    if (Number.isSafeInteger(buyerNum) && buyerNum > 0 && buyerNum !== myId) partnerIds.add(buyerNum)
+  }
+  const targets = [...partnerIds].slice(0, 8)
+  if (!targets.length) {
+    recomputeUnreadMessageCount()
+    return Promise.resolve()
+  }
+
+  messageCheckInFlight = (async () => {
+    const results = await Promise.allSettled(
+      targets.map(async (otherId) => ({
+        otherId,
+        msgs: await api.getConversation(savedToken, otherId, myId),
+      })),
+    )
+    if (savedToken !== getApiToken()) return
+    for (const res of results) {
+      if (res.status !== 'fulfilled') continue
+      const { otherId, msgs } = res.value
+      let maxIncoming = 0
+      for (const m of msgs) {
+        if (!m.fromMe && m.id > maxIncoming) maxIncoming = m.id
+      }
+      if (maxIncoming > 0) latestIncomingByPartner.set(otherId, maxIncoming)
+    }
+    recomputeUnreadMessageCount()
+  })().finally(() => {
+    messageCheckInFlight = undefined
+  })
+
+  return messageCheckInFlight
+}
+
 /**
  * Syncs reactive API state immediately when another browser tab updates shared localStorage keys.
  */
@@ -1380,6 +1490,10 @@ export function syncApiStateFromStorage(key: string | null) {
 
   if (key === null || key === suspendedSellersKey) {
     suspendedSellersVersion.value++
+  }
+
+  if (apiProfile.value && (key === null || key === seenMessagesKey(apiProfile.value.email))) {
+    recomputeUnreadMessageCount()
   }
 
   if (
@@ -1874,6 +1988,8 @@ export function setApiSession(newToken: string, profile: ApiProfile | null, opti
     apiPayouts.value = []
     apiStoreReviews.value = []
     apiNotifications.value = []
+    latestIncomingByPartner.clear()
+    unreadMessageCount.value = 0
     adminDataStatus.value = 'idle'
     adminDataError.value = ''
     clearTabSessions()
@@ -1932,6 +2048,7 @@ export function setApiSession(newToken: string, profile: ApiProfile | null, opti
   }
 
   void loadBuyerData()
+  void checkUnreadMessages()
   if (resolvedProfile.isAdmin) void loadAdminData(true)
   if (resolvedProfile.isSeller) void loadSellerData()
 }

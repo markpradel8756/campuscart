@@ -8,7 +8,7 @@ import { HEADER_NAV } from '../data/navigation'
 import { initialsOf } from '../data/constants'
 
 const store = useMarketplace()
-const { role, currentPage, selectedProduct, cartCount, unreadCount, mobileMenuOpen, isGuest, isAdmin, currentAccount } = store
+const { role, currentPage, selectedProduct, cartCount, unreadCount, hasUnreadMessages, mobileMenuOpen, isGuest, isAdmin, currentAccount } = store
 
 const navItems = computed(() => HEADER_NAV[role.value])
 const homePage = computed(() => (role.value === 'Buyer' ? 'marketplace' : 'dashboard'))
@@ -53,7 +53,7 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
           @click="store.navigate(item.page)"
         >
           {{ item.label }}
-          <span v-if="item.page === 'messages' && !isGuest" class="dot-yellow" aria-hidden="true" />
+          <span v-if="item.page === 'messages' && !isGuest && hasUnreadMessages" class="dot-yellow" aria-hidden="true" />
         </button>
       </nav>
 

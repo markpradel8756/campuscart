@@ -13,6 +13,7 @@ import ReviewModal from './components/modals/ReviewModal.vue'
 import SimpleModals from './components/modals/SimpleModals.vue'
 import { syncLocalStateFromStorage, useMarketplace } from './composables/useMarketplace'
 import {
+  checkUnreadMessages,
   enforceSessionExpiry,
   hasApiToken,
   loadAdminApplications,
@@ -58,6 +59,8 @@ async function pollLiveAppData() {
   }
 
   if (!signedInWithApi) return
+
+  void checkUnreadMessages()
 
   // Admin workspace: keep users, seller applications, reports, products, and orders fresh silently
   if (role.value === 'Admin') {

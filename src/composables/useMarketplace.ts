@@ -87,6 +87,7 @@ import {
   saveProductOverride,
   saveSafetyReportStatus,
   setApiSession,
+  unreadMessageCount,
 } from './apiState'
 
 const loaded = loadState()
@@ -443,6 +444,14 @@ const filteredProducts = computed(() => {
 const cartCount = computed(() => cart.value.reduce((sum, item) => sum + item.qty, 0))
 const cartSubtotal = computed(() => cart.value.reduce((sum, item) => sum + item.qty * item.product.price, 0))
 const unreadCount = computed(() => notifications.value.filter((n) => !n.read).length)
+const hasUnreadMessages = computed(() => {
+  if (!isSignedIn.value) return false
+  if (unreadMessageCount.value > 0) return true
+  if (notifications.value.some((n) => !n.read && (n.target === 'messages' || /\bmessage\b|\bchat\b/i.test(n.text)))) {
+    return true
+  }
+  return false
+})
 
 const myProducts = computed(() => {
   if (apiEnabled && apiMyProducts.value.length) return apiMyProducts.value
@@ -2006,7 +2015,7 @@ export function useMarketplace() {
     products, cart, orders, reports, safetyReports, vendors, approvedVendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
     currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, isCurrentSellerSuspended, currentSellerSuspension, storeName, myApplication, rejectedApplication, unsubmittedApplication, unconfirmedPendingApplication,
-    hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports, openSafetyReports,
+    hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, hasUnreadMessages, pendingApplications, openReports, openSafetyReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
