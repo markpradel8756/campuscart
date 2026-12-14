@@ -144,6 +144,7 @@ a { color: inherit; }
 }
 .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px rgba(22, 132, 71, .12); }
 .input[readonly] { background: var(--canvas); color: var(--muted); }
+.student-id-input { font-size: 16px; min-height: 44px; letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
 .password-input { position: relative; }
 .password-input .input { padding-right: 42px; }
 .password-toggle {

@@ -2,6 +2,14 @@ import type { UserData } from '../types'
 
 export const money = (value: number) => `₱${value.toLocaleString('en-PH')}`
 
+export const STUDENT_ID_PATTERN = /^\d{3}-\d{5}$/
+
+export function formatStudentId(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 8)
+  if (digits.length > 3) return `${digits.slice(0, 3)}-${digits.slice(3)}`
+  return digits
+}
+
 export const HERO_IMAGE =
   'https://www.carsu.edu.ph/wp-content/uploads/2025/02/CSU-Main-Building-1024x683.jpg'
 

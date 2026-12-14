@@ -14,6 +14,8 @@ import type {
   VendorApplication,
 } from '../types'
 
+import { STUDENT_ID_PATTERN, formatStudentId } from '../data/constants'
+
 const baseUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
 export const apiEnabled = baseUrl !== ''
 
@@ -253,7 +255,7 @@ function userFromApi(value: unknown): Account | null {
     apiId: Number.isSafeInteger(apiId) ? apiId : undefined,
     name,
     email,
-    studentNumber: string(user.studentNumber ?? user.student_number),
+    studentNumber: string(user.studentNumber ?? user.student_number ?? user.studentId ?? user.student_id),
     department: string(user.department) || 'Campus Member',
     campus: string(record(user.campus)?.name ?? user.campus) || 'Main Campus',
     notificationsOn: true,
@@ -478,7 +480,11 @@ export const api = {
     return token
   },
   async register(input: ApiRegistration, options: RequestFeedback): Promise<void> {
-    await request('/auth/register', { ...options, body: input, ignoreSuccessBody: true })
+    const studentNumber = formatStudentId(input.studentNumber)
+    if (!STUDENT_ID_PATTERN.test(studentNumber)) {
+      throw new ApiError('Student ID is required in the format XXX-XXXXX (e.g. 123-45678).', 400)
+    }
+    await request('/auth/register', { ...options, body: { ...input, studentNumber }, ignoreSuccessBody: true })
   },
   async profile(token: string, options?: RequestFeedback): Promise<ApiProfile> {
     const payload = record(await request('/auth/profile', { ...options, token }))
@@ -504,7 +510,7 @@ export const api = {
       id: String(id),
       email,
       name: name || string(user?.name) || email,
-      studentNumber: string(user?.studentNumber ?? user?.student_number),
+      studentNumber: string(user?.studentNumber ?? user?.student_number ?? user?.studentId ?? user?.student_id),
       isAdmin:
         roleStr === 'ADMIN' ||
         roleStr === 'SUPER_ADMIN' ||

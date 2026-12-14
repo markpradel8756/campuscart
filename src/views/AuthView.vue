@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
 import { COLLEGES, isCollege } from '../data/colleges'
+import { STUDENT_ID_PATTERN, formatStudentId } from '../data/constants'
 import { api, ApiError } from '../services/api'
 import {
   clearApiPasswordReset,
@@ -13,6 +14,7 @@ import {
   saveApiCollege,
   saveApiPasswordReset,
   saveApiProfileCache,
+  saveApiStudentNumber,
   setApiSession,
   setLocalApiSession,
   verifyApiPasswordReset,
@@ -209,14 +211,46 @@ async function submitLogin() {
   })
 }
 
+function onStudentIdInput(event: Event) {
+  const input = event.target as HTMLInputElement
+  const formatted = formatStudentId(input.value)
+  reg.studentNumber = formatted
+  if (input.value !== formatted) input.value = formatted
+  if (errors.value.studentNumber && STUDENT_ID_PATTERN.test(formatted)) {
+    const next = { ...errors.value }
+    delete next.studentNumber
+    errors.value = next
+  }
+}
+
+function onStudentIdKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Backspace') return
+  const input = event.target as HTMLInputElement
+  const pos = input.selectionStart
+  const end = input.selectionEnd
+  // If caret is immediately after the auto-inserted dash, delete the digit before it so backspace never gets stuck.
+  if (pos === 4 && end === 4 && input.value[3] === '-') {
+    event.preventDefault()
+    const nextRaw = input.value.slice(0, 2) + input.value.slice(4)
+    const formatted = formatStudentId(nextRaw)
+    reg.studentNumber = formatted
+    input.value = formatted
+    nextTick(() => input.setSelectionRange(2, 2))
+  }
+}
+
 async function submitRegisterDetails() {
   if (submitting.value) return
   const e: Record<string, string> = {}
   const college = isCollege(reg.college) ? reg.college : undefined
   const email = reg.email.trim().toLowerCase()
+  const studentNumber = formatStudentId(reg.studentNumber)
+  reg.studentNumber = studentNumber
   if (!reg.firstName.trim()) e.firstName = 'First name is required.'
   if (!reg.lastName.trim()) e.lastName = 'Last name is required.'
-  if (!reg.studentNumber.trim()) e.studentNumber = 'Student ID is required.'
+  if (!studentNumber || !STUDENT_ID_PATTERN.test(studentNumber)) {
+    e.studentNumber = 'Student ID is required in the format XXX-XXXXX (e.g. 123-45678).'
+  }
   if (!college) e.college = 'Select your college.'
   if (!EMAIL_PATTERN.test(email)) e.email = 'Enter a valid email address.'
   if (!reg.password) e.password = 'Enter a password.'
@@ -265,8 +299,13 @@ function editRegisterDetails() {
 async function submitRegisterVerify() {
   if (submitting.value) return
   const college = isCollege(reg.college) ? reg.college : undefined
-  if (!college) {
+  const studentNumber = formatStudentId(reg.studentNumber)
+  reg.studentNumber = studentNumber
+  if (!college || !STUDENT_ID_PATTERN.test(studentNumber)) {
     editRegisterDetails()
+    if (!STUDENT_ID_PATTERN.test(studentNumber)) {
+      errors.value = { studentNumber: 'Student ID is required in the format XXX-XXXXX (e.g. 123-45678).' }
+    }
     return
   }
   const entered = regVerify.code.trim()
@@ -288,7 +327,7 @@ async function submitRegisterVerify() {
       await api.register({
         firstName: reg.firstName.trim(),
         lastName: reg.lastName.trim(),
-        studentNumber: reg.studentNumber.trim(),
+        studentNumber,
         email,
         password: reg.password,
       }, options)
@@ -316,8 +355,9 @@ async function submitRegisterVerify() {
       id: `user-${email}`,
       name: `${reg.firstName.trim()} ${reg.lastName.trim()}`.trim() || email,
       email,
-      studentNumber: reg.studentNumber.trim(),
+      studentNumber,
     })
+    saveApiStudentNumber(email, studentNumber)
     saveApiCollege(email, college)
     reg.password = ''
     resetRegisterVerify()
@@ -505,8 +545,23 @@ async function submitForgotReset() {
           </label>
           <label class="field">
             <span>Student ID</span>
-            <input v-model="reg.studentNumber" class="input" type="text" placeholder="XXX-XXXXX" required :aria-invalid="!!errors.studentNumber" />
-            <span v-if="errors.studentNumber" class="field-error">{{ errors.studentNumber }}</span>
+            <input
+              :value="reg.studentNumber"
+              class="input student-id-input"
+              type="text"
+              inputmode="numeric"
+              maxlength="9"
+              pattern="\d{3}-\d{5}"
+              placeholder="123-45678"
+              autocomplete="off"
+              required
+              :aria-invalid="!!errors.studentNumber"
+              :aria-describedby="errors.studentNumber ? 'register-student-id-error' : 'register-student-id-hint'"
+              @input="onStudentIdInput"
+              @keydown="onStudentIdKeydown"
+            />
+            <span v-if="errors.studentNumber" id="register-student-id-error" class="field-error" role="alert">{{ errors.studentNumber }}</span>
+            <span v-else id="register-student-id-hint" class="field-hint">Format: XXX-XXXXX (3 digits, dash, 5 digits)</span>
           </label>
           <div class="field">
             <label class="field-label" for="register-college">College</label>

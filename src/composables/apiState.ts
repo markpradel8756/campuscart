@@ -385,14 +385,16 @@ export async function loadAdminData(force = false) {
       catalogStatus.value = 'ready'
     }
 
-    // Attach owned store names to users list using live stores
+    // Attach owned store names, colleges, and cached Student IDs to users list
     if (apiUsers.value.length && apiStores.value.length) {
       const storeByOwner = new Map(apiStores.value.map((s) => [s.ownerId, s]))
       apiUsers.value = apiUsers.value.map((u) => {
         const owned = u.apiId ? storeByOwner.get(u.apiId) : undefined
         const college = readApiCollege(u.email)
+        const studentNumber = u.studentNumber || readApiStudentNumber(u.email)
         return {
           ...u,
+          studentNumber,
           college: college ?? u.college,
           storeId: owned?.id ?? u.storeId,
           storeName: owned?.name || u.storeName,
@@ -402,6 +404,7 @@ export async function loadAdminData(force = false) {
     } else if (apiUsers.value.length) {
       apiUsers.value = apiUsers.value.map((u) => ({
         ...u,
+        studentNumber: u.studentNumber || readApiStudentNumber(u.email),
         college: readApiCollege(u.email) ?? u.college,
       }))
     }
@@ -514,7 +517,7 @@ export function refreshAccountStatus(): Promise<void> {
       id: base.id,
       email: base.email,
       name: dbUser?.name && dbUser.name !== base.email ? dbUser.name : base.name,
-      studentNumber: dbUser?.studentNumber || base.studentNumber,
+      studentNumber: dbUser?.studentNumber || base.studentNumber || readApiStudentNumber(base.email),
       isAdmin: dbUser?.isAdmin === true || base.isAdmin === true,
       isSeller: resolvedSellerStatus === 'approved',
       sellerStatus: resolvedSellerStatus,
@@ -643,9 +646,29 @@ const tokenKey = 'campuscart-api-token'
 const localSessionKey = 'campuscart-api-local-session'
 const normalizeEmail = (email: string) => email.trim().toLowerCase()
 const collegeKey = (email: string) => `campuscart-api-college:${normalizeEmail(email)}`
+const studentNumberKey = (email: string) => `campuscart-api-student-id:${normalizeEmail(email)}`
 const profileKey = (email: string) => `campuscart-api-profile:${normalizeEmail(email)}`
 const resetKey = (email: string) => `campuscart-api-reset:${normalizeEmail(email)}`
 const pendingStoreNameKey = (email: string) => `campuscart-pending-store-name:${normalizeEmail(email)}`
+
+export function saveApiStudentNumber(email: string, studentNumber: string) {
+  const clean = studentNumber.trim()
+  if (!email.trim() || !clean) return
+  try {
+    localStorage.setItem(studentNumberKey(email), clean)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function readApiStudentNumber(email: string): string {
+  if (!email.trim()) return ''
+  try {
+    return localStorage.getItem(studentNumberKey(email))?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
 
 export function savePendingStoreName(email: string, name: string) {
   const clean = name.trim()
@@ -850,6 +873,7 @@ export function getApiToken(): string {
 export function clearApiAccountCacheForEmail(email: string) {
   try {
     localStorage.removeItem(collegeKey(email))
+    localStorage.removeItem(studentNumberKey(email))
     localStorage.removeItem(profileKey(email))
     localStorage.removeItem(resetKey(email))
     localStorage.removeItem(pendingStoreNameKey(email))
@@ -886,6 +910,7 @@ export function setApiSession(newToken: string, profile: ApiProfile | null) {
     }
     resolvedProfile = {
       ...profile,
+      studentNumber: profile.studentNumber || cached?.studentNumber || readApiStudentNumber(profile.email),
       isSeller: sellerStatus === 'approved',
       sellerStatus,
       storeName: profile.storeName || (sellerStatus === 'approved' ? cached?.storeName : undefined),
