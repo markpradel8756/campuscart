@@ -727,6 +727,14 @@ a { color: inherit; }
 .gcash-receipt > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .gcash-receipt span { color: var(--muted); }
 .gcash-receipt strong { color: var(--ink); font-weight: 600; word-break: break-all; text-align: right; }
+.order-confirm-summary {
+  padding: 12px 14px; border-radius: 11px;
+  background: var(--canvas); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; font-size: 12.5px;
+}
+.order-confirm-summary > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.order-confirm-summary span { color: var(--muted); flex: none; }
+.order-confirm-summary strong { color: var(--ink); font-weight: 600; text-align: right; word-break: break-word; }
+.mini-row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 .toast-wrap { position: fixed; left: 0; right: 0; bottom: calc(22px + var(--bottom-nav)); z-index: 90; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
 .toast {
@@ -871,7 +879,10 @@ a { color: inherit; }
   .order-details { grid-template-columns: 1fr 1fr; }
   .order-store { margin-left: 0; display: flex; margin-top: 2px; }
   .order-foot { flex-direction: column; align-items: stretch; }
-  .order-actions .btn { flex: 1; }
+  .order-actions { flex-wrap: wrap; }
+  .order-actions .btn { flex: 1; min-height: 38px; }
+  .mini-row-order { flex-wrap: wrap; }
+  .mini-row-order .mini-row-actions { width: 100%; justify-content: space-between; padding-top: 6px; }
 
   .messages-grid { grid-template-columns: 1fr; }
   .chat { min-height: 420px; }

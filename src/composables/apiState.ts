@@ -1,7 +1,7 @@
 import { ref, shallowRef } from 'vue'
 import { api, ApiError, apiEnabled } from '../services/api'
 import type { ApiCategory, ApiPayout, ApiProfile, ApiStore } from '../services/api'
-import type { Account, AppNotification, Order, Product, ProductReport, Review, SellerStatus, VendorApplication } from '../types'
+import type { Account, AppNotification, Order, OrderStatus, Product, ProductReport, Review, SellerStatus, VendorApplication } from '../types'
 import { isCollege, type College } from '../data/colleges'
 
 export const apiProducts = shallowRef<Product[]>([])
@@ -44,8 +44,73 @@ const rejectedAppsKey = 'campuscart-rejected-applications'
 const approvedAppsKey = 'campuscart-approved-applications'
 const productImagesKey = 'campuscart-product-images'
 const removedUsersKey = 'campuscart-removed-users'
+const orderUpdatesKey = 'campuscart-order-updates'
 export const rejectedAppsVersion = ref(0)
 export const approvedAppsVersion = ref(0)
+
+export interface OrderOverride {
+  status?: OrderStatus
+  buyerConfirmed?: boolean
+  sellerConfirmed?: boolean
+  payment?: string
+  paymentStatus?: 'Paid' | 'Pending'
+  location?: string
+  time?: string
+}
+
+function readOrderOverrides(): Record<string, OrderOverride> {
+  try {
+    const raw = localStorage.getItem(orderUpdatesKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const out: Record<string, OrderOverride> = {}
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && typeof v === 'object') out[k] = v as OrderOverride
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function saveOrderOverride(orderId: string, patch: OrderOverride) {
+  if (!orderId) return
+  try {
+    const map = readOrderOverrides()
+    map[orderId] = { ...map[orderId], ...patch }
+    localStorage.setItem(orderUpdatesKey, JSON.stringify(map))
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function mergeOrderOverrides(list: Order[]): Order[] {
+  const map = readOrderOverrides()
+  return list.map((o) => {
+    const patch = map[o.id]
+    if (!patch) return o
+    const buyerConfirmed = Boolean(o.buyerConfirmed || patch.buyerConfirmed)
+    const sellerConfirmed = Boolean(o.sellerConfirmed || patch.sellerConfirmed)
+    const status =
+      o.status === 'Cancelled' || patch.status === 'Cancelled'
+        ? 'Cancelled'
+        : o.status === 'Completed' || patch.status === 'Completed' || (buyerConfirmed && sellerConfirmed)
+          ? 'Completed'
+          : patch.status ?? o.status
+    return {
+      ...o,
+      status,
+      buyerConfirmed,
+      sellerConfirmed,
+      payment: patch.payment || o.payment,
+      paymentStatus: patch.paymentStatus || o.paymentStatus,
+      location: patch.location || o.location,
+      time: patch.time || o.time,
+    }
+  })
+}
 
 function readApprovedAppsMap(): Record<string, VendorApplication> {
   try {
@@ -619,7 +684,7 @@ export async function loadBuyerData() {
     api.getMyOrders(activeToken, buyerId),
     refreshAccountStatus(),
   ])
-  if (ordersRes.status === 'fulfilled') apiMyOrders.value = ordersRes.value
+  if (ordersRes.status === 'fulfilled') apiMyOrders.value = mergeOrderOverrides(ordersRes.value)
 }
 
 export async function loadSellerData() {
@@ -636,7 +701,7 @@ export async function loadSellerData() {
     api.listCategories(),
   ])
   if (myProdsRes.status === 'fulfilled') apiMyProducts.value = mergeProductImages(myProdsRes.value)
-  if (storeOrdersRes.status === 'fulfilled') apiStoreOrders.value = storeOrdersRes.value
+  if (storeOrdersRes.status === 'fulfilled') apiStoreOrders.value = mergeOrderOverrides(storeOrdersRes.value)
   if (payoutsRes.status === 'fulfilled') apiPayouts.value = payoutsRes.value
   if (reviewsRes.status === 'fulfilled') apiStoreReviews.value = reviewsRes.value
   if (catsRes.status === 'fulfilled' && catsRes.value.length) apiCategories.value = catsRes.value

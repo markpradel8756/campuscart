@@ -352,15 +352,33 @@ function orderFromApi(value: unknown, fallbackBuyerId = ''): Order | null {
     || 'Campus buyer'
   const buyerIdRaw = o.buyerId ?? o.userId ?? buyerObj?.id
   const delivery = record(o.delivery)
+  const status = normalizeOrderStatus(delivery?.status ?? o.status)
+  const rawDeliveryStatus = string(delivery?.status ?? o.status).toUpperCase()
+  const buyerConfirmed =
+    delivery?.buyerConfirmed === true ||
+    delivery?.buyer_confirmed === true ||
+    delivery?.confirmedByBuyer === true ||
+    o.buyerConfirmed === true ||
+    rawDeliveryStatus === 'CONFIRMED_BY_BUYER' ||
+    status === 'Completed'
+  const sellerConfirmed =
+    delivery?.sellerConfirmed === true ||
+    delivery?.seller_confirmed === true ||
+    delivery?.confirmedBySeller === true ||
+    o.sellerConfirmed === true ||
+    rawDeliveryStatus === 'CONFIRMED_BY_SELLER' ||
+    status === 'Completed'
   return {
     id: `CM-${rawId}`,
     apiId: rawId,
     items,
-    status: normalizeOrderStatus(delivery?.status ?? o.status),
+    status,
     payment: string(record(o.payment)?.method ?? o.paymentMethod ?? o.payment) || 'Cash on pickup',
     location: string(delivery?.location ?? o.pickupLocation ?? o.location) || 'Main Campus',
     time: string(delivery?.pickupTime ?? o.pickupTime ?? o.createdAt) || new Date().toISOString(),
     reviewed: o.reviewed === true,
+    buyerConfirmed,
+    sellerConfirmed,
     buyerId: buyerIdRaw !== undefined && buyerIdRaw !== null ? `api-${buyerIdRaw}` : fallbackBuyerId,
     buyerName,
   }

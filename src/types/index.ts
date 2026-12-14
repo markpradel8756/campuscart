@@ -71,6 +71,8 @@ export interface Order {
   location: string
   time: string
   reviewed?: boolean
+  buyerConfirmed?: boolean
+  sellerConfirmed?: boolean
   buyerId: string
   buyerName: string
 }
@@ -172,6 +174,7 @@ export type ModalName =
   | 'product-editor'
   | 'review'
   | 'vendor-confirm'
+  | 'order-confirm'
   | 'order-success'
 
 /** An action a guest tried to take; resumed once after sign-in. */

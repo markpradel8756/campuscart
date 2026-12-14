@@ -63,6 +63,7 @@ import {
   refreshAccountStatus,
   saveApiCollege,
   saveApiProfileCache,
+  saveOrderOverride,
   savePendingStoreName,
   saveProductImage,
   setApiSession,
@@ -216,11 +217,12 @@ interface ModalState {
   name: ModalName | null
   product: Product | null
   order: Order | null
+  orderAction: 'seller-handover' | 'buyer-pickup'
   vendor: VendorApplication | null
   vendorAction: 'approve' | 'reject'
 }
 
-const modal = reactive<ModalState>({ name: null, product: null, order: null, vendor: null, vendorAction: 'approve' })
+const modal = reactive<ModalState>({ name: null, product: null, order: null, orderAction: 'seller-handover', vendor: null, vendorAction: 'approve' })
 
 const toast = ref<{ id: number; message: string } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -785,6 +787,7 @@ async function placeOrder(payment: string, location: string, time: string, gcash
         created.gcash = gcash
         created.location = location
         created.time = time
+        saveOrderOverride(created.id, { payment, paymentStatus, location, time })
         apiMyOrders.value = [created, ...apiMyOrders.value.filter((o) => o.id !== created.id)]
         userData.value.cart.splice(0)
         void loadBuyerData()
@@ -825,7 +828,26 @@ async function placeOrder(payment: string, location: string, time: string, gcash
 const STATUS_NOTES: Partial<Record<OrderStatus, string>> = {
   Confirmed: 'was confirmed by the seller.',
   'Ready for Pickup': 'is ready for pickup.',
+  Completed: 'was marked completed.',
   Cancelled: 'was cancelled.',
+}
+
+function patchOrderEverywhere(orderId: string, patch: Partial<Order>) {
+  if (apiMyOrders.value.some((o) => o.id === orderId)) {
+    apiMyOrders.value = apiMyOrders.value.map((o) => (o.id === orderId ? { ...o, ...patch } : o))
+  }
+  if (apiStoreOrders.value.some((o) => o.id === orderId)) {
+    apiStoreOrders.value = apiStoreOrders.value.map((o) => (o.id === orderId ? { ...o, ...patch } : o))
+  }
+  for (const o of db.orders) {
+    if (o.id === orderId) Object.assign(o, patch)
+  }
+  saveOrderOverride(orderId, {
+    status: patch.status,
+    buyerConfirmed: patch.buyerConfirmed,
+    sellerConfirmed: patch.sellerConfirmed,
+    paymentStatus: patch.paymentStatus,
+  })
 }
 
 async function setOrderStatus(order: Order, status: OrderStatus, message: string) {
@@ -834,16 +856,55 @@ async function setOrderStatus(order: Order, status: OrderStatus, message: string
     try {
       if (status === 'Cancelled') await api.cancelOrder(activeToken, order.apiId, 'Cancelled by buyer')
       else if (status === 'Ready for Pickup') await api.markOrderReady(activeToken, order.apiId)
-      else if (status === 'Confirmed') await api.confirmOrderSeller(activeToken, order.apiId)
       else if (status === 'Completed') await api.confirmOrderBuyer(activeToken, order.apiId)
     } catch {
       // Keep local update if backend rejects transition.
     }
   }
-  order.status = status
+  const patch: Partial<Order> = { status }
+  if (status === 'Completed') {
+    patch.buyerConfirmed = true
+    patch.paymentStatus = 'Paid'
+  }
+  Object.assign(order, patch)
+  patchOrderEverywhere(order.id, patch)
   const note = STATUS_NOTES[status]
   if (note && order.buyerId !== currentAccount.value?.id) notify(order.buyerId, `Your order ${order.id} ${note}`, 'orders')
+  flushSave()
   showToast(message)
+}
+
+async function confirmOrder(order: Order, actor: 'buyer' | 'seller') {
+  if (actor === 'seller' && order.sellerConfirmed) return
+  if (actor === 'buyer' && order.buyerConfirmed) return
+
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken && order.apiId) {
+    try {
+      if (actor === 'seller') await api.confirmOrderSeller(activeToken, order.apiId)
+      else await api.confirmOrderBuyer(activeToken, order.apiId)
+    } catch {
+      // Keep synced local confirmation update if backend rejects transition.
+    }
+  }
+
+  const patch: Partial<Order> = {
+    status: 'Completed',
+    paymentStatus: 'Paid',
+    ...(actor === 'seller' ? { sellerConfirmed: true } : { buyerConfirmed: true }),
+  }
+  Object.assign(order, patch)
+  patchOrderEverywhere(order.id, patch)
+
+  if (actor === 'seller' && order.buyerId !== currentAccount.value?.id) {
+    notify(order.buyerId, `Your order ${order.id} handover was confirmed by the seller.`, 'orders')
+  }
+  flushSave()
+  showToast(
+    actor === 'seller'
+      ? `Handover confirmed for order ${order.id}. The buyer has been notified.`
+      : `Pickup confirmed for order ${order.id}. Enjoy your campus find!`,
+  )
 }
 
 async function submitReview(order: Order, rating: number, text: string) {
@@ -875,6 +936,7 @@ async function submitReview(order: Order, rating: number, text: string) {
 function openModal(name: ModalName, payload: Partial<Omit<ModalState, 'name'>> = {}) {
   modal.product = payload.product ?? null
   modal.order = payload.order ?? null
+  modal.orderAction = payload.orderAction ?? 'seller-handover'
   modal.vendor = payload.vendor ?? null
   modal.vendorAction = payload.vendorAction ?? 'approve'
   modal.name = name
@@ -1274,7 +1336,7 @@ export function useMarketplace() {
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
     finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
-    buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, submitReview, openModal, closeModal, submitApplication,
+    buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, confirmOrder, submitReview, openModal, closeModal, submitApplication,
     cancelApplication, decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, sendMessage, markNotificationRead, markAllRead,
   }
 }

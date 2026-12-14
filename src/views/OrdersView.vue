@@ -24,7 +24,8 @@ const countFor = (tab: 'All' | OrderStatus) =>
   tab === 'All' ? orders.value.length : orders.value.filter((o) => o.status === tab).length
 
 const cancel = (o: Order) => store.setOrderStatus(o, 'Cancelled', `Order ${o.id} was cancelled.`)
-const confirmPickup = (o: Order) => store.setOrderStatus(o, 'Completed', 'Pickup confirmed. Enjoy your campus find!')
+const confirmPickup = (o: Order) => store.openModal('order-confirm', { order: o, orderAction: 'buyer-pickup' })
+const confirmHandover = (o: Order) => store.openModal('order-confirm', { order: o, orderAction: 'seller-handover' })
 const confirm = (o: Order) => store.setOrderStatus(o, 'Confirmed', `Order ${o.id} confirmed. The buyer will be notified.`)
 const ready = (o: Order) => store.setOrderStatus(o, 'Ready for Pickup', `Order ${o.id} is ready for pickup.`)
 const review = (o: Order) => store.openModal('review', { order: o })
@@ -61,6 +62,7 @@ const review = (o: Order) => store.openModal('review', { order: o })
         :role="role"
         @cancel="cancel"
         @confirm-pickup="confirmPickup"
+        @confirm-handover="confirmHandover"
         @review="review"
         @confirm="confirm"
         @ready="ready"

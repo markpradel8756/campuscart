@@ -107,6 +107,8 @@ const parseOrder = (v: unknown): Order | null => {
     location: str(v.location),
     time: str(v.time),
     reviewed: v.reviewed === true,
+    buyerConfirmed: v.buyerConfirmed === true,
+    sellerConfirmed: v.sellerConfirmed === true,
     buyerId: v.buyerId,
     buyerName: str(v.buyerName, 'Campus buyer'),
   }

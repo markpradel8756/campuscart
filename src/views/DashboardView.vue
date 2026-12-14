@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
+import type { Order } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import StatCard from '../components/StatCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -29,6 +30,13 @@ const averageRating = computed(() => {
 })
 const pendingVendors = computed(() => vendors.value.filter((v) => v.status === 'Pending'))
 const openReportList = computed(() => reports.value.filter((r) => r.status !== 'Resolved').slice(0, 4))
+
+const confirmSellerOrder = (o: Order) =>
+  store.setOrderStatus(o, 'Confirmed', `Order ${o.id} confirmed. The buyer will be notified.`)
+const markSellerReady = (o: Order) =>
+  store.setOrderStatus(o, 'Ready for Pickup', `Order ${o.id} is ready for pickup.`)
+const openSellerHandoverConfirm = (o: Order) =>
+  store.openModal('order-confirm', { order: o, orderAction: 'seller-handover' })
 </script>
 
 <template>
@@ -53,13 +61,42 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
           <h2 id="recent-title" class="panel-title">Recent orders</h2>
           <button type="button" class="link-btn" @click="store.navigate('orders')">View all <AppIcon name="arrow-right" :size="13" /></button>
         </div>
-        <div v-for="o in recentOrders" :key="o.id" class="mini-row">
+        <div v-for="o in recentOrders" :key="o.id" class="mini-row mini-row-order">
           <img :src="o.items[0].product.image || IMAGE_FALLBACK" :alt="o.items[0].product.name" @error="onImageError" />
           <div class="grow">
             <strong>{{ o.items[0].product.name }}<template v-if="o.items.length > 1"> +{{ o.items.length - 1 }} more</template></strong>
             <small>{{ o.id }} · {{ money(storeTotal(o.id)) }}</small>
           </div>
-          <StatusBadge :status="o.status" />
+          <div class="mini-row-actions">
+            <StatusBadge :status="o.status" />
+            <button
+              v-if="o.status === 'Pending'"
+              type="button"
+              class="btn btn-primary btn-sm"
+              @click="confirmSellerOrder(o)"
+            >
+              <AppIcon name="check" :size="13" /> Confirm order
+            </button>
+            <button
+              v-else-if="o.status === 'Confirmed'"
+              type="button"
+              class="btn btn-primary btn-sm"
+              @click="markSellerReady(o)"
+            >
+              <AppIcon name="package" :size="13" /> Mark ready
+            </button>
+            <button
+              v-else-if="o.status === 'Ready for Pickup' || o.status === 'Completed'"
+              type="button"
+              class="btn btn-sm"
+              :class="o.sellerConfirmed ? 'btn-secondary' : 'btn-primary'"
+              :disabled="o.sellerConfirmed"
+              @click="openSellerHandoverConfirm(o)"
+            >
+              <AppIcon :name="o.sellerConfirmed ? 'check-circle' : 'check'" :size="13" />
+              {{ o.sellerConfirmed ? 'Confirmed' : 'Confirm handover' }}
+            </button>
+          </div>
         </div>
         <p v-if="!recentOrders.length" class="mini-empty">No orders for your store yet.</p>
       </section>
