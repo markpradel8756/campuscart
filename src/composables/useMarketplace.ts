@@ -47,6 +47,7 @@ import {
   loadSellerData,
   purgeApiAccountCache,
   refreshAccountStatus,
+  saveApiProfileCache,
   setApiSession,
 } from './apiState'
 
@@ -748,6 +749,27 @@ async function submitApplication(data: ApplicationInput) {
   showToast('Application submitted for review.')
 }
 
+function cancelApplication() {
+  const acc = currentAccount.value
+  if (!acc || acc.sellerStatus === 'approved') return
+  const email = normalizeEmail(acc.email)
+  acc.sellerStatus = 'none'
+  if (!acc.storeId) acc.storeName = ''
+  for (let i = db.vendors.length - 1; i >= 0; i--) {
+    const v = db.vendors[i]!
+    if (v.status === 'Pending' && (v.accountId === acc.id || (v.email && v.email.toLowerCase() === email))) {
+      db.vendors.splice(i, 1)
+    }
+  }
+  if (apiProfile.value && normalizeEmail(apiProfile.value.email) === email && apiProfile.value.sellerStatus !== 'approved') {
+    const updated = { ...apiProfile.value, sellerStatus: 'none' as const }
+    saveApiProfileCache(updated)
+    apiProfile.value = updated
+  }
+  flushSave()
+  showToast('Your seller application has been cancelled.')
+}
+
 async function decideApplication(app: VendorApplication, status: 'Approved' | 'Rejected') {
   const activeToken = getApiToken()
   if (apiEnabled && activeToken && status === 'Approved') {
@@ -906,6 +928,6 @@ export function useMarketplace() {
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
     finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, submitReview, openModal, closeModal, submitApplication,
-    decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, sendMessage, markNotificationRead, markAllRead,
+    cancelApplication, decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, sendMessage, markNotificationRead, markAllRead,
   }
 }

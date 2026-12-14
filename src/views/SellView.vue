@@ -69,6 +69,12 @@ function startReapply() {
   reapplying.value = true
 }
 
+function cancelPendingApplication() {
+  if (!window.confirm('Cancel your pending seller application? You can apply again anytime.')) return
+  store.cancelApplication()
+  reapplying.value = false
+}
+
 async function submit() {
   if (submitting.value) return
   const e: Record<string, string> = {}
@@ -203,6 +209,9 @@ const steps = computed(() => [
             <button v-if="status === 'approved'" type="button" class="btn btn-primary" @click="store.setSellerMode(true)">Go to seller dashboard</button>
             <button v-if="status === 'pending'" type="button" class="btn btn-primary" :disabled="checkingStatus" @click="checkStatus(true)">
               <AppIcon name="refresh" :size="14" /> {{ checkingStatus ? 'Checking…' : 'Check status' }}
+            </button>
+            <button v-if="status === 'pending'" type="button" class="btn btn-danger" @click="cancelPendingApplication">
+              <AppIcon name="x" :size="14" /> Cancel application
             </button>
             <button v-if="status === 'rejected'" type="button" class="btn btn-primary" @click="startReapply">Apply again</button>
             <button type="button" class="btn btn-secondary" @click="store.navigate('marketplace')">Keep shopping</button>
