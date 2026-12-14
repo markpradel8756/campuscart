@@ -28,6 +28,14 @@ export class ApiError extends Error {
   }
 }
 
+export function isDuplicateEmailError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  if (error.status === 409) return true
+  return /(email|account|user).*(already\s*(exist|registered|in\s*use|taken)|duplicate|unique)|already\s*(exist|registered|in\s*use|taken)|unique\s+constraint/i.test(
+    error.message,
+  )
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -502,11 +510,12 @@ export const api = {
     return token
   },
   async register(input: ApiRegistration, options: RequestFeedback): Promise<void> {
+    const email = input.email.trim().toLowerCase()
     const studentNumber = formatStudentId(input.studentNumber)
     if (!STUDENT_ID_PATTERN.test(studentNumber)) {
       throw new ApiError('Student ID is required in the format XXX-XXXXX (e.g. 123-45678).', 400)
     }
-    await request('/auth/register', { ...options, body: { ...input, studentNumber }, ignoreSuccessBody: true })
+    await request('/auth/register', { ...options, body: { ...input, email, studentNumber }, ignoreSuccessBody: true })
   },
   async profile(token: string, options?: RequestFeedback): Promise<ApiProfile> {
     const payload = record(await request('/auth/profile', { ...options, token }))

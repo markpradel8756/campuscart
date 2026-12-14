@@ -50,6 +50,7 @@ import {
   getSavedApprovedApplications,
   hasApiToken,
   hasOrderOverride,
+  isEmailRegisteredLocally,
   isUserRemoved,
   loadAdminApplications,
   loadAdminData,
@@ -734,12 +735,23 @@ async function adminDeleteUser(user: Account): Promise<boolean> {
   return true
 }
 
+function isEmailAlreadyRegistered(email: string): boolean {
+  const normalized = normalizeEmail(email)
+  if (!normalized || isUserRemoved(undefined, normalized)) return false
+  if (db.accounts.some((a) => normalizeEmail(a.email) === normalized)) return true
+  if (apiUsers.value.some((u) => normalizeEmail(u.email) === normalized)) return true
+  return isEmailRegisteredLocally(normalized)
+}
+
 function updateAccount(changes: Partial<Account>): string | null {
   const acc = currentAccount.value
   if (!acc) return 'Please sign in first.'
   if (changes.email) {
     const e = normalizeEmail(changes.email)
-    if (db.accounts.some((a) => a.id !== acc.id && a.email.toLowerCase() === e)) return 'Another account already uses this email.'
+    const taken =
+      db.accounts.some((a) => a.id !== acc.id && normalizeEmail(a.email) === e) ||
+      apiUsers.value.some((u) => u.id !== acc.id && normalizeEmail(u.email) === e)
+    if (taken) return 'Another account already uses this email.'
     changes.email = e
   }
   const oldStore = acc.storeName
@@ -1680,7 +1692,7 @@ export function useMarketplace() {
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
-    finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
+    finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, isEmailAlreadyRegistered, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, confirmOrder, isOrderItemReviewed, getUnreviewedItems, isOrderFullyReviewed, getReviewableOrderForProduct, submitReview, openModal, closeModal, submitApplication,
     cancelApplication, decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, sendMessage, markNotificationRead, markAllRead,
   }

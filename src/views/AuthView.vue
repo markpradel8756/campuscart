@@ -5,12 +5,13 @@ import AppIcon from '../components/AppIcon.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
 import { COLLEGES, isCollege } from '../data/colleges'
 import { STUDENT_ID_PATTERN, formatStudentId } from '../data/constants'
-import { api, ApiError } from '../services/api'
+import { api, ApiError, isDuplicateEmailError } from '../services/api'
 import {
   clearApiPasswordReset,
   clearRemovedUser,
   hasApiPasswordReset,
   isUserRemoved,
+  recordRegisteredEmail,
   saveApiCollege,
   saveApiPasswordReset,
   saveApiProfileCache,
@@ -239,12 +240,35 @@ function onStudentIdKeydown(event: KeyboardEvent) {
   }
 }
 
+const DUPLICATE_EMAIL_ERROR = 'This email is already registered. Please sign in or use a different email.'
+
+function onRegisterEmailInput() {
+  if (errors.value.email) {
+    const next = { ...errors.value }
+    delete next.email
+    errors.value = next
+  }
+  if (formError.value === DUPLICATE_EMAIL_ERROR) {
+    formError.value = ''
+  }
+}
+
+function showDuplicateEmailError(email: string) {
+  recordRegisteredEmail(email)
+  resetRegisterVerify()
+  reg.email = email
+  formError.value = ''
+  errors.value = { ...errors.value, email: DUPLICATE_EMAIL_ERROR }
+  nextTick(() => root.value?.querySelector<HTMLInputElement>('#register-email')?.focus())
+}
+
 async function submitRegisterDetails() {
   if (submitting.value) return
   const e: Record<string, string> = {}
   const college = isCollege(reg.college) ? reg.college : undefined
   const email = reg.email.trim().toLowerCase()
   const studentNumber = formatStudentId(reg.studentNumber)
+  reg.email = email
   reg.studentNumber = studentNumber
   if (!reg.firstName.trim()) e.firstName = 'First name is required.'
   if (!reg.lastName.trim()) e.lastName = 'Last name is required.'
@@ -253,6 +277,7 @@ async function submitRegisterDetails() {
   }
   if (!college) e.college = 'Select your college.'
   if (!EMAIL_PATTERN.test(email)) e.email = 'Enter a valid email address.'
+  else if (store.isEmailAlreadyRegistered(email)) e.email = DUPLICATE_EMAIL_ERROR
   if (!reg.password) e.password = 'Enter a password.'
   else if (reg.password.length < 6) e.password = 'Password must be at least 6 characters.'
   errors.value = e
@@ -317,7 +342,11 @@ async function submitRegisterVerify() {
   if (Object.keys(e).length) return
 
   await submitToApi(async (options) => {
-    const email = regVerify.email
+    const email = regVerify.email.trim().toLowerCase()
+    if (store.isEmailAlreadyRegistered(email)) {
+      showDuplicateEmailError(email)
+      return
+    }
     await api.verifyEmailCode(email, entered, regVerify.challengeToken, 'signup', options)
     if (options.signal.aborted) return
     clearRemovedUser(email)
@@ -332,13 +361,18 @@ async function submitRegisterVerify() {
         password: reg.password,
       }, options)
     } catch (error) {
+      if (isDuplicateEmailError(error)) {
+        showDuplicateEmailError(email)
+        return
+      }
       if (
         error instanceof ApiError &&
         error.status === 400 &&
         /campus email/i.test(error.message)
       ) {
-        if (hasApiPasswordReset(email)) {
-          throw new ApiError('An account with this email already exists. Try signing in.')
+        if (store.isEmailAlreadyRegistered(email) || hasApiPasswordReset(email)) {
+          showDuplicateEmailError(email)
+          return
         }
         const saved = await saveApiPasswordReset(email, reg.password)
         if (!saved) {
@@ -351,6 +385,7 @@ async function submitRegisterVerify() {
     }
     if (options.signal.aborted) return
     if (!registeredLocally) clearApiPasswordReset(email)
+    recordRegisteredEmail(email)
     saveApiProfileCache({
       id: `user-${email}`,
       name: `${reg.firstName.trim()} ${reg.lastName.trim()}`.trim() || email,
@@ -587,9 +622,20 @@ async function submitForgotReset() {
           </div>
           <label class="field span-2">
             <span>Email</span>
-            <input v-model="reg.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" />
-            <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
-            <span class="field-hint">We’ll send a 6-digit verification code to confirm this is a real email.</span>
+            <input
+              id="register-email"
+              v-model="reg.email"
+              class="input"
+              type="email"
+              placeholder="you@gmail.com"
+              required
+              autocomplete="email"
+              :aria-invalid="!!errors.email"
+              :aria-describedby="errors.email ? 'register-email-error' : 'register-email-hint'"
+              @input="onRegisterEmailInput"
+            />
+            <span v-if="errors.email" id="register-email-error" class="field-error" role="alert">{{ errors.email }}</span>
+            <span v-else id="register-email-hint" class="field-hint">We’ll send a 6-digit verification code to confirm this is a real email.</span>
           </label>
           <div class="field span-2">
             <label class="field-label" for="register-password">Password</label>

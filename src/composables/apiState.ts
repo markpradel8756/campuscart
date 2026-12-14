@@ -993,6 +993,7 @@ const tokenKey = 'campuscart-api-token'
 const localSessionKey = 'campuscart-api-local-session'
 const persistentTokenKey = 'campuscart-api-token-persistent'
 const persistentLocalSessionKey = 'campuscart-api-local-session-persistent'
+const registeredEmailsKey = 'campuscart-registered-emails'
 const normalizeEmail = (email: string) => email.trim().toLowerCase()
 const collegeKey = (email: string) => `campuscart-api-college:${normalizeEmail(email)}`
 const studentNumberKey = (email: string) => `campuscart-api-student-id:${normalizeEmail(email)}`
@@ -1331,6 +1332,56 @@ export function getApiToken(): string {
   return token
 }
 
+function readRegisteredEmails(): string[] {
+  try {
+    const raw = localStorage.getItem(registeredEmailsKey)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed)
+      ? parsed.filter((e): e is string => typeof e === 'string').map(normalizeEmail).filter(Boolean)
+      : []
+  } catch {
+    return []
+  }
+}
+
+export function recordRegisteredEmail(email: string) {
+  const normalized = normalizeEmail(email)
+  if (!normalized) return
+  try {
+    const list = readRegisteredEmails()
+    if (!list.includes(normalized)) {
+      list.push(normalized)
+      localStorage.setItem(registeredEmailsKey, JSON.stringify(list))
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function clearRegisteredEmail(email: string) {
+  const normalized = normalizeEmail(email)
+  if (!normalized) return
+  try {
+    const list = readRegisteredEmails()
+    const next = list.filter((e) => e !== normalized)
+    if (next.length !== list.length) {
+      localStorage.setItem(registeredEmailsKey, JSON.stringify(next))
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function isEmailRegisteredLocally(email: string): boolean {
+  const normalized = normalizeEmail(email)
+  if (!normalized || isUserRemoved(undefined, normalized)) return false
+  if (readRegisteredEmails().includes(normalized)) return true
+  if (hasApiPasswordReset(normalized)) return true
+  if (readApiProfileCache(normalized)) return true
+  return false
+}
+
 export function clearApiAccountCacheForEmail(email: string) {
   try {
     localStorage.removeItem(collegeKey(email))
@@ -1341,6 +1392,7 @@ export function clearApiAccountCacheForEmail(email: string) {
   } catch {
     // Ignore storage errors.
   }
+  clearRegisteredEmail(email)
   clearRejectedApplication(email)
   clearApprovedApplication(email)
 }
@@ -1412,6 +1464,7 @@ export function setApiSession(newToken: string, profile: ApiProfile | null, opti
     storeId: profile.storeId ?? (sellerStatus === 'approved' ? cached?.storeId : undefined),
   }
   saveApiProfileCache(resolvedProfile)
+  recordRegisteredEmail(resolvedProfile.email)
   apiProfile.value = { ...resolvedProfile, college: readApiCollege(resolvedProfile.email) }
   sessionStatus.value = 'ready'
 
@@ -1445,6 +1498,7 @@ export function setLocalApiSession(profile: ApiProfile, options?: SessionPersist
   sessionExpiresAt = expiresAt
 
   saveApiProfileCache(profile)
+  recordRegisteredEmail(profile.email)
   apiProfile.value = { ...profile, college: readApiCollege(profile.email) }
   sessionStatus.value = 'ready'
   try {
