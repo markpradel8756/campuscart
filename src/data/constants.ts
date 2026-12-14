@@ -34,6 +34,70 @@ export function onImageError(event: Event) {
   img.src = IMAGE_FALLBACK
 }
 
+const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024
+
+export async function readImageFile(file: File, maxDimension = 800, quality = 0.82): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (JPG, PNG, or WebP).')
+  }
+  if (file.size > MAX_IMAGE_FILE_BYTES) {
+    throw new Error('Image is too large. Please choose a photo under 10 MB.')
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result)
+      else reject(new Error('Could not read the selected image.'))
+    }
+    reader.onerror = () => reject(new Error('Could not read the selected image.'))
+    reader.readAsDataURL(file)
+  })
+
+  if (file.type === 'image/svg+xml' || file.type === 'image/gif') {
+    return rawDataUrl
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      const { naturalWidth: w, naturalHeight: h } = img
+      if (!w || !h) {
+        resolve(rawDataUrl)
+        return
+      }
+      const scale = Math.min(1, maxDimension / Math.max(w, h))
+      const targetW = Math.max(1, Math.round(w * scale))
+      const targetH = Math.max(1, Math.round(h * scale))
+
+      // Keep small PNGs as-is to preserve transparency.
+      if (file.type === 'image/png' && scale === 1 && rawDataUrl.length < 250_000) {
+        resolve(rawDataUrl)
+        return
+      }
+
+      const canvas = document.createElement('canvas')
+      canvas.width = targetW
+      canvas.height = targetH
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        resolve(rawDataUrl)
+        return
+      }
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, targetW, targetH)
+      ctx.drawImage(img, 0, 0, targetW, targetH)
+      try {
+        resolve(canvas.toDataURL('image/jpeg', quality))
+      } catch {
+        resolve(rawDataUrl)
+      }
+    }
+    img.onerror = () => resolve(rawDataUrl)
+    img.src = rawDataUrl
+  })
+}
+
 export const CATEGORIES = [
   { name: 'All items', icon: 'grid' },
   { name: 'Books & Notes', icon: 'book' },

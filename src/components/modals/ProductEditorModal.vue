@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from '../BaseModal.vue'
+import AppIcon from '../AppIcon.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
-import { CATEGORIES, CONDITIONS, IMAGE_FALLBACK, isValidImageUrl } from '../../data/constants'
+import { CATEGORIES, CONDITIONS, IMAGE_FALLBACK, onImageError, readImageFile } from '../../data/constants'
 
 const store = useMarketplace()
 const { modal, apiCategories } = store
@@ -25,22 +26,16 @@ const form = reactive({
   image: '',
 })
 const errors = ref<Record<string, string>>({})
-const imageLoadError = ref(false)
+const selectedFileName = ref('')
+const uploadingImage = ref(false)
 
-watch(() => form.image, () => {
-  imageLoadError.value = false
-})
-
-const previewSrc = computed(() => {
-  const url = form.image.trim()
-  if (!url || !isValidImageUrl(url) || imageLoadError.value) return IMAGE_FALLBACK
-  return url
-})
+const previewSrc = computed(() => form.image.trim() || IMAGE_FALLBACK)
 
 watch(open, (o) => {
   if (!o) return
   errors.value = {}
-  imageLoadError.value = false
+  selectedFileName.value = ''
+  uploadingImage.value = false
   const p = modal.product
   const defaultCat = categoryOptions.value[0]?.name ?? 'Books'
   Object.assign(form, p
@@ -48,15 +43,37 @@ watch(open, (o) => {
     : { name: '', description: '', price: '', stock: 1, category: defaultCat, condition: 'Like new', image: '' })
 })
 
+async function onFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  delete errors.value.image
+  uploadingImage.value = true
+  try {
+    form.image = await readImageFile(file, 800, 0.82)
+    selectedFileName.value = file.name
+  } catch (error) {
+    errors.value.image = error instanceof Error ? error.message : 'Could not load the selected photo.'
+  } finally {
+    uploadingImage.value = false
+  }
+}
+
+function clearImage() {
+  form.image = ''
+  selectedFileName.value = ''
+  delete errors.value.image
+}
+
 async function save() {
+  if (uploadingImage.value) return
   const e: Record<string, string> = {}
   const price = Number(form.price)
   const stock = Number(form.stock)
-  const imageUrl = form.image.trim()
   if (!form.name.trim()) e.name = 'Product name is required.'
   if (form.price === '' || !Number.isFinite(price) || price < 1) e.price = 'Price must be at least ₱1.'
   if (form.stock === '' || !Number.isInteger(stock) || stock < 0) e.stock = 'Stock must be 0 or more.'
-  if (imageUrl && !isValidImageUrl(imageUrl)) e.image = 'Enter a valid image URL starting with http:// or https://.'
   errors.value = e
   if (Object.keys(e).length) return
   const catObj = categoryOptions.value.find((c) => c.name === form.category)
@@ -69,7 +86,7 @@ async function save() {
       category: form.category,
       categoryId: catObj?.id,
       condition: form.condition,
-      image: imageUrl,
+      image: form.image.trim(),
     },
     editing.value,
   )
@@ -117,38 +134,28 @@ async function save() {
           </select>
         </label>
         <div class="field span-2">
-          <label class="field">
-            <span>Product image URL (optional)</span>
-            <div class="url-input-row">
-              <input
-                v-model="form.image"
-                class="input"
-                type="url"
-                inputmode="url"
-                placeholder="https://example.com/product-photo.jpg"
-                :aria-invalid="!!errors.image"
-              />
-              <button v-if="form.image" type="button" class="btn btn-secondary btn-sm" @click="form.image = ''">Clear</button>
-            </div>
-            <span v-if="errors.image" class="field-error">{{ errors.image }}</span>
-          </label>
+          <span class="field-label">Product photo (optional)</span>
           <div class="image-preview-box">
-            <img :src="previewSrc" alt="Product thumbnail preview" @error="imageLoadError = true" />
+            <img :src="previewSrc" alt="Product thumbnail preview" @error="onImageError" />
             <div class="image-preview-meta">
-              <strong>{{ form.image.trim() ? (imageLoadError ? 'Fallback placeholder shown' : 'Live thumbnail preview') : 'No image URL entered' }}</strong>
-              <small>
-                <template v-if="form.image.trim() && !isValidImageUrl(form.image)">Enter a direct URL starting with http:// or https://.</template>
-                <template v-else-if="imageLoadError">Could not load this image link. Showing the fallback placeholder instead.</template>
-                <template v-else-if="form.image.trim()">Preview of how your listing photo will appear.</template>
-                <template v-else>Paste a direct image link (JPG, PNG, or WebP) to preview it here.</template>
-              </small>
+              <strong>{{ selectedFileName || (form.image ? 'Photo selected' : 'No photo selected') }}</strong>
+              <small>{{ form.image ? 'Preview of your listing photo.' : 'Upload a photo from your phone or computer (JPG, PNG, WebP).' }}</small>
+              <div class="image-upload-actions">
+                <label class="file-upload-btn btn btn-secondary btn-sm">
+                  <AppIcon name="image" :size="14" />
+                  <span>{{ uploadingImage ? 'Processing…' : form.image ? 'Change photo' : 'Choose from device' }}</span>
+                  <input type="file" accept="image/*" aria-label="Upload product photo from device" :disabled="uploadingImage" @change="onFileChange" />
+                </label>
+                <button v-if="form.image" type="button" class="btn btn-danger btn-sm" :disabled="uploadingImage" @click="clearImage">Remove</button>
+              </div>
             </div>
           </div>
+          <span v-if="errors.image" class="field-error">{{ errors.image }}</span>
         </div>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" @click="store.closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save &amp; publish</button>
+        <button type="submit" class="btn btn-primary" :disabled="uploadingImage">{{ uploadingImage ? 'Processing photo…' : 'Save & publish' }}</button>
       </div>
     </form>
   </BaseModal>

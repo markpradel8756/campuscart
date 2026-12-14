@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { CATEGORIES, IMAGE_FALLBACK, PICKUP_LOCATIONS, STORE_TYPES, isValidImageUrl } from '../data/constants'
+import { CATEGORIES, IMAGE_FALLBACK, PICKUP_LOCATIONS, STORE_TYPES, onImageError, readImageFile } from '../data/constants'
 import { ApiError } from '../services/api'
 
 const store = useMarketplace()
@@ -76,17 +76,34 @@ const form = reactive({
   image: '',
   agree: false,
 })
-const imageLoadError = ref(false)
-watch(() => form.image, () => {
-  imageLoadError.value = false
-})
-const storeImagePreview = computed(() => {
-  const url = form.image.trim()
-  if (!url || !isValidImageUrl(url) || imageLoadError.value) return IMAGE_FALLBACK
-  return url
-})
+const selectedFileName = ref('')
+const uploadingImage = ref(false)
+const storeImagePreview = computed(() => form.image.trim() || IMAGE_FALLBACK)
 const errors = ref<Record<string, string>>({})
 const submitError = ref('')
+
+async function onStorePhotoChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  delete errors.value.image
+  uploadingImage.value = true
+  try {
+    form.image = await readImageFile(file, 480, 0.84)
+    selectedFileName.value = file.name
+  } catch (error) {
+    errors.value.image = error instanceof Error ? error.message : 'Could not load the selected photo.'
+  } finally {
+    uploadingImage.value = false
+  }
+}
+
+function clearStorePhoto() {
+  form.image = ''
+  selectedFileName.value = ''
+  delete errors.value.image
+}
 
 watch(unsubmittedApplication, (draft) => {
   if (!draft) return
@@ -115,13 +132,12 @@ function cancelPendingApplication() {
 }
 
 async function submit() {
-  if (submitting.value) return
+  if (submitting.value || uploadingImage.value) return
   submitError.value = ''
   const e: Record<string, string> = {}
   if (form.name.trim().length < 3) e.name = 'Give your store a name (at least 3 characters).'
   if (form.description.trim().length < 10) e.description = 'Tell us a little about what you’ll sell (at least 10 characters).'
   if (form.type === 'Campus vendor' && !form.permit.trim()) e.permit = 'Campus vendors need a business permit number.'
-  if (form.image.trim() && !isValidImageUrl(form.image)) e.image = 'Enter a valid image URL starting with http:// or https://.'
   if (!form.agree) e.agree = 'Please agree to the campus selling guidelines.'
   errors.value = e
   if (Object.keys(e).length) return
@@ -233,33 +249,23 @@ const steps = computed(() => [
               <span v-if="errors.description" class="field-error">{{ errors.description }}</span>
             </label>
             <div class="field span-2">
-              <label class="field">
-                <span>Store logo / photo URL (optional)</span>
-                <div class="url-input-row">
-                  <input
-                    v-model="form.image"
-                    class="input"
-                    type="url"
-                    inputmode="url"
-                    placeholder="https://example.com/store-logo.jpg"
-                    :aria-invalid="!!errors.image"
-                  />
-                  <button v-if="form.image" type="button" class="btn btn-secondary btn-sm" @click="form.image = ''">Clear</button>
-                </div>
-                <span v-if="errors.image" class="field-error">{{ errors.image }}</span>
-              </label>
+              <span class="field-label">Store logo / photo (optional)</span>
               <div class="image-preview-box">
-                <img :src="storeImagePreview" alt="Store photo preview" @error="imageLoadError = true" />
+                <img :src="storeImagePreview" alt="Store photo preview" @error="onImageError" />
                 <div class="image-preview-meta">
-                  <strong>{{ form.image.trim() ? (imageLoadError ? 'Fallback placeholder shown' : 'Store photo preview') : 'No image URL entered' }}</strong>
-                  <small>
-                    <template v-if="form.image.trim() && !isValidImageUrl(form.image)">Enter a direct URL starting with http:// or https://.</template>
-                    <template v-else-if="imageLoadError">Could not load this image link. Showing the fallback placeholder instead.</template>
-                    <template v-else-if="form.image.trim()">Live preview of your store photo.</template>
-                    <template v-else>Paste a direct image link to preview your store logo.</template>
-                  </small>
+                  <strong>{{ selectedFileName || (form.image ? 'Photo selected' : 'No photo selected') }}</strong>
+                  <small>{{ form.image ? 'Preview of your store photo.' : 'Upload a photo from your phone or computer (JPG, PNG, WebP).' }}</small>
+                  <div class="image-upload-actions">
+                    <label class="file-upload-btn btn btn-secondary btn-sm">
+                      <AppIcon name="image" :size="14" />
+                      <span>{{ uploadingImage ? 'Processing…' : form.image ? 'Change photo' : 'Choose from device' }}</span>
+                      <input type="file" accept="image/*" aria-label="Upload store photo from device" :disabled="uploadingImage" @change="onStorePhotoChange" />
+                    </label>
+                    <button v-if="form.image" type="button" class="btn btn-danger btn-sm" :disabled="uploadingImage" @click="clearStorePhoto">Remove</button>
+                  </div>
                 </div>
               </div>
+              <span v-if="errors.image" class="field-error">{{ errors.image }}</span>
             </div>
             <label class="check-row span-2">
               <input v-model="form.agree" type="checkbox" :aria-invalid="!!errors.agree" />

@@ -683,19 +683,21 @@ a { color: inherit; }
 .star-input button:hover { background: var(--sage); }
 .product-mini { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--line); margin-bottom: 16px; font-size: 13px; font-weight: 600; }
 .product-mini img { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; }
-.url-input-row { display: flex; align-items: center; gap: 8px; }
-.url-input-row .input { flex: 1; min-width: 0; }
 .image-preview-box {
-  display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-top: 2px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--canvas);
+  display: flex; align-items: center; gap: 14px; padding: 12px;
+  border: 1px dashed #cddccb; border-radius: 12px; background: var(--canvas);
 }
 .image-preview-box img {
-  width: 64px; height: 64px; flex: none; border-radius: 9px; object-fit: cover;
+  width: 72px; height: 72px; flex: none; border-radius: 10px; object-fit: cover;
   border: 1px solid var(--line); background: var(--sage);
 }
-.image-preview-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.image-preview-meta strong { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.image-preview-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.image-preview-meta strong { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .image-preview-meta small { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.image-upload-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.file-upload-btn { position: relative; cursor: pointer; }
+.file-upload-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.file-upload-btn:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
 .gcash-summary {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 14px 16px; margin-bottom: 18px; border-radius: 12px;
