@@ -71,6 +71,7 @@ export type ReportStatus = 'Pending' | 'Under review' | 'Resolved'
 
 export interface ProductReport {
   id: number
+  fromApi?: boolean
   name: string
   reason: string
   status: ReportStatus
@@ -82,6 +83,7 @@ export type ApplicationStatus = 'Pending' | 'Approved' | 'Rejected'
 /** A seller (vendor) application reviewed by an admin. */
 export interface VendorApplication {
   id: number
+  fromApi?: boolean
   accountId: string | null
   applicant: string
   email: string

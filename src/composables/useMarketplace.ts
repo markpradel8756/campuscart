@@ -40,7 +40,6 @@ import {
   apiStores,
   apiUsers,
   getApiToken,
-  hasApiToken,
   loadAdminData,
   loadBuyerData,
   loadCatalog,
@@ -61,24 +60,25 @@ const products = computed<Product[]>(() => {
 })
 
 const accounts = computed<Account[]>(() => {
-  if (apiEnabled && hasApiToken.value && isAdmin.value) return apiUsers.value
   if (!apiEnabled || !apiUsers.value.length) return db.accounts
   const emails = new Set(apiUsers.value.map((u) => u.email.toLowerCase()))
   return [...apiUsers.value, ...db.accounts.filter((a) => !emails.has(a.email.toLowerCase()))]
 })
 
 const vendors = computed<VendorApplication[]>(() => {
-  if (apiEnabled && hasApiToken.value && isAdmin.value) return apiApplications.value
   if (!apiEnabled || !apiApplications.value.length) return db.vendors
-  const ids = new Set(apiApplications.value.map((v) => v.id))
-  return [...apiApplications.value, ...db.vendors.filter((v) => !ids.has(v.id))]
+  const apiIds = new Set(apiApplications.value.map((v) => v.id))
+  const apiEmails = new Set(apiApplications.value.map((v) => v.email.toLowerCase()).filter(Boolean))
+  const localOnly = db.vendors.filter(
+    (v) => !v.fromApi && !apiIds.has(v.id) && (!v.email || !apiEmails.has(v.email.toLowerCase())),
+  )
+  return [...apiApplications.value, ...localOnly]
 })
 
 const reports = computed<ProductReport[]>(() => {
-  if (apiEnabled && hasApiToken.value && isAdmin.value) return apiReports.value
   if (!apiEnabled || !apiReports.value.length) return db.reports
   const ids = new Set(apiReports.value.map((r) => r.id))
-  return [...apiReports.value, ...db.reports.filter((r) => !ids.has(r.id))]
+  return [...apiReports.value, ...db.reports.filter((r) => !r.fromApi && !ids.has(r.id))]
 })
 
 const reviews = computed<Review[]>(() => {
@@ -731,6 +731,7 @@ async function submitApplication(data: ApplicationInput) {
 
   db.vendors.push({
     id: nextId(vendors.value.map((v) => v.id)),
+    fromApi: false,
     accountId: acc.id,
     applicant: acc.name,
     email: acc.email,
@@ -772,12 +773,13 @@ function cancelApplication() {
 
 async function decideApplication(app: VendorApplication, status: 'Approved' | 'Rejected') {
   const activeToken = getApiToken()
-  if (apiEnabled && activeToken && status === 'Approved') {
+  if (apiEnabled && activeToken && app.fromApi && status === 'Approved') {
     try {
       await api.approveApplication(activeToken, app.id)
       void loadAdminData(true)
     } catch (error) {
       showToast(error instanceof ApiError ? error.message : 'Could not approve application.')
+      void loadAdminData(true)
       return
     }
   }
@@ -790,6 +792,17 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
   if (acc) {
     acc.sellerStatus = status === 'Approved' ? 'approved' : 'rejected'
     if (status === 'Approved' && !acc.storeName) acc.storeName = app.name
+    saveApiProfileCache({
+      id: acc.apiId ? String(acc.apiId) : acc.id,
+      name: acc.name,
+      email: acc.email,
+      studentNumber: acc.studentNumber,
+      isAdmin: acc.isAdmin === true,
+      isSeller: status === 'Approved',
+      sellerStatus: acc.sellerStatus,
+      storeId: acc.storeId,
+      storeName: acc.storeName || undefined,
+    })
     notify(acc.id, status === 'Approved' ? `Your store “${app.name}” was approved. Seller tools are unlocked!` : `Your seller application for “${app.name}” wasn’t approved this time.`, 'sell')
   }
   for (const v of db.vendors) {
@@ -884,7 +897,7 @@ async function addReport(product: Product, reason: string) {
 
 async function setReportStatus(report: ProductReport, status: ReportStatus) {
   const activeToken = getApiToken()
-  if (apiEnabled && activeToken && status === 'Resolved') {
+  if (apiEnabled && activeToken && report.fromApi && status === 'Resolved') {
     try {
       await api.resolveReport(activeToken, report.id)
       void loadAdminData(true)

@@ -39,6 +39,9 @@ function listFrom(value: unknown, ...keys: string[]): unknown[] {
   for (const key of keys) {
     if (Array.isArray(obj[key])) return obj[key] as unknown[]
   }
+  for (const val of Object.values(obj)) {
+    if (Array.isArray(val)) return val as unknown[]
+  }
   return obj.id !== undefined ? [obj] : []
 }
 
@@ -266,7 +269,7 @@ function userFromApi(value: unknown): Account | null {
 function applicationFromApi(value: unknown): VendorApplication | null {
   const app = record(value)
   if (!app) return null
-  const id = number(app.id)
+  const id = number(app.id ?? app.applicationId)
   if (!Number.isSafeInteger(id)) return null
   const userObj = record(app.user) ?? record(app.applicant)
   const first = string(userObj?.firstName ?? userObj?.first_name)
@@ -278,6 +281,7 @@ function applicationFromApi(value: unknown): VendorApplication | null {
   const storeName = string(app.storeName ?? app.name) || `${applicant}’s Store`
   return {
     id,
+    fromApi: true,
     accountId: userId !== undefined && userId !== null ? `api-${userId}` : null,
     applicant,
     email,
@@ -295,7 +299,7 @@ function applicationFromApi(value: unknown): VendorApplication | null {
 function reportFromApi(value: unknown): ProductReport | null {
   const rep = record(value)
   if (!rep) return null
-  const id = number(rep.id)
+  const id = number(rep.id ?? rep.reportId)
   if (!Number.isSafeInteger(id)) return null
   const prod = record(rep.product)
   const reporterObj = record(rep.reporter) ?? record(rep.user)
@@ -306,6 +310,7 @@ function reportFromApi(value: unknown): ProductReport | null {
     || 'Campus member'
   return {
     id,
+    fromApi: true,
     name: string(prod?.name) || string(rep.productName) || `Product #${rep.productId ?? id}`,
     reason: string(rep.reason) || 'Reported listing',
     status: normalizeReportStatus(rep.status),
@@ -537,7 +542,7 @@ export const api = {
   },
   async listApplications(token: string): Promise<VendorApplication[]> {
     const payload = await request('/stores/applications', { token })
-    return listFrom(payload, 'applications', 'items')
+    return listFrom(payload, 'applications', 'sellerApplications', 'storeApplications', 'items')
       .map(applicationFromApi)
       .filter((a): a is VendorApplication => a !== null)
   },

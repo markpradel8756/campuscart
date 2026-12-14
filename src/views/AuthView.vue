@@ -167,22 +167,35 @@ async function submitLogin() {
 
   const email = login.email.trim().toLowerCase()
   if (hasApiPasswordReset(email)) {
-    const profile = await verifyApiPasswordReset(email, login.password)
-    if (!profile) {
-      formError.value = 'Invalid email or password.'
+    const localProfile = await verifyApiPasswordReset(email, login.password)
+    if (localProfile) {
+      await submitToApi(async (options) => {
+        try {
+          const token = await api.login(email, login.password, options)
+          const profile = await api.profile(token, options)
+          if (options.signal.aborted) return
+          clearApiPasswordReset(email)
+          setApiSession(token, profile)
+          login.password = ''
+          showLoginPassword.value = false
+          store.finishApiLogin(profile.name, redirect.value)
+        } catch {
+          if (options.signal.aborted) return
+          setLocalApiSession(localProfile)
+          login.password = ''
+          showLoginPassword.value = false
+          store.finishApiLogin(localProfile.name, redirect.value)
+        }
+      })
       return
     }
-    setLocalApiSession(profile)
-    login.password = ''
-    showLoginPassword.value = false
-    store.finishApiLogin(profile.name, redirect.value)
-    return
   }
 
   await submitToApi(async (options) => {
     const token = await api.login(email, login.password, options)
     const profile = await api.profile(token, options)
     if (options.signal.aborted) return
+    clearApiPasswordReset(email)
     setApiSession(token, profile)
     login.password = ''
     showLoginPassword.value = false
