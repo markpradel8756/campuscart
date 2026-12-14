@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
+import BaseModal from '../components/BaseModal.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
 import { CAMPUSES, DEPARTMENTS, STORE_TYPES, initialsOf } from '../data/constants'
 
@@ -27,6 +28,33 @@ const form = reactive(fromAccount())
 watch([() => props.mode, () => currentAccount.value?.id], () => Object.assign(form, fromAccount()))
 
 const errors = reactive({ name: '', email: '', payments: '' })
+const deleteModalOpen = ref(false)
+const deleteConfirmText = ref('')
+const deleting = ref(false)
+const canConfirmDelete = computed(() => deleteConfirmText.value.trim().toUpperCase() === 'DELETE')
+
+function openDeleteModal() {
+  deleteConfirmText.value = ''
+  deleteModalOpen.value = true
+}
+
+function closeDeleteModal() {
+  if (deleting.value) return
+  deleteModalOpen.value = false
+  deleteConfirmText.value = ''
+}
+
+async function confirmDeleteAccount() {
+  if (!canConfirmDelete.value || deleting.value) return
+  deleting.value = true
+  try {
+    await store.deleteCurrentAccount()
+    deleteModalOpen.value = false
+    deleteConfirmText.value = ''
+  } finally {
+    deleting.value = false
+  }
+}
 
 const sellerLabel = computed(() => {
   switch (currentAccount.value?.sellerStatus) {
@@ -142,5 +170,48 @@ function save() {
         </div>
       </form>
     </div>
+
+    <section class="panel panel-pad danger-zone" aria-labelledby="danger-zone-title">
+      <div>
+        <span class="eyebrow danger-eyebrow">Danger zone</span>
+        <h2 id="danger-zone-title" class="panel-title">Delete account</h2>
+        <p class="danger-desc">
+          Permanently remove your CampusCart account ({{ currentAccount.email }}), cart, saved finds, messages<template v-if="currentAccount.storeName || currentAccount.sellerStatus === 'approved'">, and your campus store listings</template>. This action cannot be undone.
+        </p>
+      </div>
+      <button type="button" class="btn btn-danger" @click="openDeleteModal">
+        <AppIcon name="trash" :size="15" /> Delete my account
+      </button>
+    </section>
+
+    <BaseModal :open="deleteModalOpen" title="Delete your account?" @close="closeDeleteModal">
+      <template #header="{ titleId }">
+        <span class="eyebrow danger-eyebrow">Permanent action</span>
+        <h2 :id="titleId">Delete your account?</h2>
+        <p class="modal-desc">
+          This will permanently delete <strong>{{ currentAccount.email }}</strong>
+          <template v-if="currentAccount.storeName"> and store <strong>{{ currentAccount.storeName }}</strong></template>, along with your saved items, cart, messages, notifications, and listings.
+        </p>
+      </template>
+      <form class="form-stack" @submit.prevent="confirmDeleteAccount">
+        <label class="field">
+          <span>Type <strong>DELETE</strong> to confirm</span>
+          <input
+            v-model="deleteConfirmText"
+            class="input"
+            type="text"
+            placeholder="DELETE"
+            autocomplete="off"
+            :disabled="deleting"
+          />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" :disabled="deleting" @click="closeDeleteModal">Cancel</button>
+          <button type="submit" class="btn btn-danger" :disabled="!canConfirmDelete || deleting">
+            <AppIcon name="trash" :size="15" /> {{ deleting ? 'Deleting account…' : 'Permanently delete' }}
+          </button>
+        </div>
+      </form>
+    </BaseModal>
   </div>
 </template>

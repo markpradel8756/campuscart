@@ -41,6 +41,7 @@ interface RequestFeedback {
 }
 
 interface RequestOptions extends RequestFeedback {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   body?: object
   token?: string
   ignoreSuccessBody?: boolean
@@ -61,7 +62,7 @@ async function request(path: string, options: RequestOptions = {}): Promise<unkn
 
   try {
     const response = await fetch(`${baseUrl}${path}`, {
-      method: options.body ? 'POST' : 'GET',
+      method: options.method ?? (options.body ? 'POST' : 'GET'),
       body: options.body ? JSON.stringify(options.body) : undefined,
       credentials: 'omit',
       redirect: 'error',
@@ -212,6 +213,14 @@ export const api = {
         user?.isAdmin === true ||
         isConfiguredAdmin(email),
     }
+  },
+  async deleteUser(id: string, token: string, options?: RequestFeedback): Promise<void> {
+    await request(`/users/${encodeURIComponent(id)}`, {
+      ...options,
+      method: 'DELETE',
+      token,
+      ignoreSuccessBody: true,
+    })
   },
   async sendVerificationCode(
     email: string,

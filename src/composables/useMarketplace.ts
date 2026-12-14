@@ -20,8 +20,8 @@ import type {
 import { CAMPUSES, DEPARTMENTS, createUserData } from '../data/constants'
 import { loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
-import { apiEnabled } from '../services/api'
-import { apiProducts, apiProfile, setApiSession } from './apiState'
+import { api, apiEnabled } from '../services/api'
+import { apiProducts, apiProfile, getApiToken, purgeApiAccountCache, setApiSession } from './apiState'
 
 const loaded = loadState()
 const db = reactive(loaded.state)
@@ -315,6 +315,46 @@ function logout() {
   showToast('You’re signed out.')
 }
 
+async function deleteCurrentAccount(): Promise<{ serverDeleted: boolean }> {
+  const acc = currentAccount.value
+  if (!acc) return { serverDeleted: false }
+
+  let serverDeleted = false
+  const activeProfile = apiProfile.value
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken && activeProfile && /^\d+$/.test(activeProfile.id)) {
+    try {
+      await api.deleteUser(activeProfile.id, activeToken)
+      serverDeleted = true
+    } catch {
+      // Backend may restrict DELETE /users/:id; continue purging local account data.
+    }
+  }
+
+  const email = normalizeEmail(acc.email)
+  const storeToDelete = acc.storeName
+  const accIdx = db.accounts.findIndex((a) => a.id === acc.id)
+  if (accIdx !== -1) db.accounts.splice(accIdx, 1)
+  delete db.userData[acc.id]
+
+  for (let i = db.vendors.length - 1; i >= 0; i--) {
+    if (db.vendors[i]!.accountId === acc.id) db.vendors.splice(i, 1)
+  }
+  if (storeToDelete) {
+    for (let i = db.products.length - 1; i >= 0; i--) {
+      if (db.products[i]!.store === storeToDelete) db.products.splice(i, 1)
+    }
+  }
+
+  db.session = null
+  filters.savedOnly = false
+  purgeApiAccountCache(email)
+  flushSave()
+  await push('/')
+  showToast('Your account has been permanently deleted.')
+  return { serverDeleted }
+}
+
 function updateAccount(changes: Partial<Account>): string | null {
   const acc = currentAccount.value
   if (!acc) return 'Please sign in first.'
@@ -551,7 +591,7 @@ export function useMarketplace() {
     hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
-    finishApiLogin, logout, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
+    finishApiLogin, logout, deleteCurrentAccount, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, submitReview, openModal, closeModal, submitApplication,
     decideApplication, saveProduct, addReport, setReportStatus, sendMessage, markAllRead,
   }

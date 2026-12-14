@@ -181,6 +181,21 @@ export const apiProfile = shallowRef<(ApiProfile & { college?: College }) | null
 export const sessionStatus = ref<'idle' | 'loading' | 'ready' | 'error'>(token ? 'idle' : 'ready')
 let restoration: Promise<void> | undefined
 
+export function getApiToken(): string {
+  return token
+}
+
+export function purgeApiAccountCache(email: string) {
+  try {
+    localStorage.removeItem(collegeKey(email))
+    localStorage.removeItem(profileKey(email))
+    localStorage.removeItem(resetKey(email))
+  } catch {
+    // Ignore storage errors.
+  }
+  setApiSession('', null)
+}
+
 export function setApiSession(newToken: string, profile: ApiProfile | null) {
   token = newToken
   const resolved = profile ? { ...profile, isAdmin: profile.isAdmin || isConfiguredAdmin(profile.email) } : null

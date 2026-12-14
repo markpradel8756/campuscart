@@ -975,3 +975,11 @@ a { color: inherit; }
   .auth-steps li { justify-content: center; padding: 7px 6px; font-size: 11px; }
 }
 a.btn, a.subbar-admin, a.link-btn { text-decoration: none; }
+.danger-zone {
+  margin-top: 22px;
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+  border-color: #f1d0cd; background: #fffbfa;
+}
+.danger-zone .btn-danger { flex: none; }
+.danger-eyebrow { color: var(--red); }
+.danger-desc { font-size: 13px; color: var(--ink-2); margin-top: 6px; max-width: 620px; line-height: 1.5; }
