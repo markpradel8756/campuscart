@@ -71,6 +71,9 @@ async function remove(p: Product) {
             </td>
             <td>
               <div class="table-actions">
+                <button v-if="role === 'Admin'" type="button" class="btn btn-secondary btn-sm" @click="store.openProduct(p)">
+                  <AppIcon name="cart" :size="13" /> View &amp; shop
+                </button>
                 <button v-if="role === 'Seller'" type="button" class="btn btn-secondary btn-sm" @click="store.openModal('product-editor', { product: p })">
                   <AppIcon name="edit" :size="13" /> Edit
                 </button>

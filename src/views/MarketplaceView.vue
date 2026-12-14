@@ -10,7 +10,7 @@ import { catalogStatus, loadCatalog } from '../composables/apiState'
 const store = useMarketplace()
 const { filters, filteredProducts, savedIds, hasActiveFilters } = store
 onMounted(() => {
-  if (store.apiEnabled && catalogStatus.value === 'idle') void loadCatalog()
+  if (store.apiEnabled) void loadCatalog(true)
 })
 const categories = computed(() => {
   const apiCats = store.apiCategories.value

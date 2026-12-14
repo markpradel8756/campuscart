@@ -64,7 +64,29 @@ watch(mobileMenuOpen, (open) => {
           <AppIcon :name="item.icon" :size="17" />
           {{ item.label }}
         </button>
-        <template v-if="!isAdmin && !isApprovedSeller">
+        <template v-if="isAdmin && role === 'Admin'">
+          <p class="drawer-section">Shop on campus</p>
+          <button type="button" class="side-link" @click="store.navigate('marketplace')">
+            <AppIcon name="home" :size="17" />
+            Marketplace
+          </button>
+          <button type="button" class="side-link" @click="store.navigate('cart')">
+            <AppIcon name="cart" :size="17" />
+            Shopping cart
+          </button>
+          <RouterLink to="/orders" class="side-link" @click="mobileMenuOpen = false">
+            <AppIcon name="package" :size="17" />
+            My Orders
+          </RouterLink>
+        </template>
+        <template v-else-if="isAdmin">
+          <p class="drawer-section">Admin</p>
+          <RouterLink to="/admin" class="side-link" @click="mobileMenuOpen = false">
+            <AppIcon name="shield" :size="17" />
+            Admin dashboard
+          </RouterLink>
+        </template>
+        <template v-else-if="!isApprovedSeller">
           <p class="drawer-section">Sell on campus</p>
           <button type="button" class="side-link" :class="{ active: isActive('sell') }" @click="store.navigate('sell')">
             <AppIcon name="store" :size="17" />

@@ -1020,7 +1020,7 @@ a { color: inherit; }
   .auth-card h1 { font-size: 22px; }
   .auth-steps li { justify-content: center; padding: 7px 6px; font-size: 11px; }
 }
-a.btn, a.subbar-admin, a.link-btn { text-decoration: none; }
+a.btn, a.subbar-admin, a.link-btn, a.side-link { text-decoration: none; }
 .danger-zone {
   margin-top: 22px;
   display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;

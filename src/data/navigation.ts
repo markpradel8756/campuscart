@@ -18,6 +18,7 @@ export const HEADER_NAV: Record<UserRole, NavItem[]> = {
     { label: 'Messages', page: 'messages', icon: 'message' },
   ],
   Admin: [
+    { label: 'Marketplace', page: 'marketplace', icon: 'home' },
     { label: 'Dashboard', page: 'dashboard', icon: 'dashboard' },
     { label: 'Applications', page: 'vendors', icon: 'store' },
     { label: 'Reports', page: 'reports', icon: 'flag' },

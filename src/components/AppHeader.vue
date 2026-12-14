@@ -64,27 +64,25 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
           <AppIcon name="chevron-down" :size="14" />
         </button>
         <span class="v-divider" aria-hidden="true" />
-        <template v-if="!isAdmin">
-          <button
-            v-if="!isGuest"
-            type="button"
-            class="icon-btn"
-            :aria-label="unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'"
-            @click="store.navigate('notifications')"
-          >
-            <AppIcon name="bell" :size="20" />
-            <span v-if="unreadCount" class="unread-dot" />
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            :aria-label="`Shopping cart, ${cartCount} items`"
-            @click="store.navigate('cart')"
-          >
-            <AppIcon name="cart" :size="20" />
-            <span v-if="cartCount" class="count-badge">{{ cartCount }}</span>
-          </button>
-        </template>
+        <button
+          v-if="!isGuest"
+          type="button"
+          class="icon-btn"
+          :aria-label="unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'"
+          @click="store.navigate('notifications')"
+        >
+          <AppIcon name="bell" :size="20" />
+          <span v-if="unreadCount" class="unread-dot" />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          :aria-label="`Shopping cart, ${cartCount} items`"
+          @click="store.navigate('cart')"
+        >
+          <AppIcon name="cart" :size="20" />
+          <span v-if="cartCount" class="count-badge">{{ cartCount }}</span>
+        </button>
         <RouterLink v-if="isGuest" :to="store.authLocation('login')" class="btn btn-primary btn-sm signin-btn" aria-label="Sign in">
           <AppIcon name="user" :size="15" /><span>Sign in</span>
         </RouterLink>
@@ -102,7 +100,7 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
     <div class="container">
       <p class="subbar-left">
         <span class="status-dot" />
-        <template v-if="isAdmin">Admin workspace</template>
+        <template v-if="role === 'Admin'">Admin workspace</template>
         <template v-else-if="currentAccount">Hi, {{ currentAccount.name.split(' ')[0] }}! Your next find is right on campus.</template>
         <template v-else>Your next find is right on campus.</template>
       </p>

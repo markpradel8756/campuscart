@@ -5,7 +5,17 @@ export function pathFor(page: Page, role: UserRole): string {
   const shared: Partial<Record<Page, string>> = { marketplace: '/', cart: '/cart', checkout: '/checkout', sell: '/sell' }
   if (shared[page]) return shared[page]!
   if (role === 'Admin') {
-    const map: Partial<Record<Page, string>> = { dashboard: '/admin', users: '/admin/users', vendors: '/admin/applications', reports: '/admin/reports', products: '/admin/products', orders: '/admin/orders' }
+    const map: Partial<Record<Page, string>> = {
+      dashboard: '/admin',
+      users: '/admin/users',
+      vendors: '/admin/applications',
+      reports: '/admin/reports',
+      products: '/admin/products',
+      orders: '/admin/orders',
+      messages: '/messages',
+      notifications: '/notifications',
+      profile: '/profile',
+    }
     return map[page] ?? '/admin'
   }
   const sellerMap: Partial<Record<Page, string>> = {
