@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+export const CAMPUS_EMAIL_PATTERN = /^[a-z0-9._%+-]+@carsu\.edu\.ph$/
+export const INVALID_CAMPUS_DOMAIN_ERROR = 'Invalid email domain. Please use your @carsu.edu.ph email address only.'
 export const CODE_PATTERN = /^\d{6}$/
 export const CODE_TTL_MINUTES = 10
 const CODE_TTL_MS = CODE_TTL_MINUTES * 60 * 1000

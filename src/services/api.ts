@@ -17,6 +17,8 @@ import type {
 } from '../types'
 
 import {
+  CAMPUS_EMAIL_PATTERN,
+  INVALID_CAMPUS_DOMAIN_ERROR,
   STUDENT_ID_PATTERN,
   compressDataUrlForSync,
   formatStudentId,
@@ -685,6 +687,9 @@ export const api = {
   },
   async register(input: ApiRegistration, options: RequestFeedback): Promise<void> {
     const email = input.email.trim().toLowerCase()
+    if (!CAMPUS_EMAIL_PATTERN.test(email)) {
+      throw new ApiError(INVALID_CAMPUS_DOMAIN_ERROR, 400)
+    }
     const studentNumber = formatStudentId(input.studentNumber)
     if (!STUDENT_ID_PATTERN.test(studentNumber)) {
       throw new ApiError('Student ID is required in the format XXX-XXXXX (e.g. 123-45678).', 400)

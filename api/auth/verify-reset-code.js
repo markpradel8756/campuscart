@@ -1,6 +1,8 @@
 import {
+  CAMPUS_EMAIL_PATTERN,
   CODE_PATTERN,
   EMAIL_PATTERN,
+  INVALID_CAMPUS_DOMAIN_ERROR,
   getMailConfig,
   normalizeEmail,
   normalizePurpose,
@@ -34,6 +36,9 @@ export default async function handler(req, res) {
 
   if (!EMAIL_PATTERN.test(email)) {
     return sendJson(res, 400, { message: 'Enter a valid email address.' })
+  }
+  if (purpose === 'signup' && !CAMPUS_EMAIL_PATTERN.test(email)) {
+    return sendJson(res, 400, { message: INVALID_CAMPUS_DOMAIN_ERROR })
   }
   if (!CODE_PATTERN.test(code)) {
     return sendJson(res, 400, { message: 'Enter the 6-digit verification code from your email.' })

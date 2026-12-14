@@ -1,6 +1,8 @@
 import nodemailer from 'nodemailer'
 import {
+  CAMPUS_EMAIL_PATTERN,
   EMAIL_PATTERN,
+  INVALID_CAMPUS_DOMAIN_ERROR,
   createChallenge,
   getMailConfig,
   normalizeEmail,
@@ -75,6 +77,9 @@ export default async function handler(req, res) {
   const purpose = normalizePurpose(body.purpose)
   if (!EMAIL_PATTERN.test(email)) {
     return sendJson(res, 400, { message: 'Enter a valid email address.' })
+  }
+  if (purpose === 'signup' && !CAMPUS_EMAIL_PATTERN.test(email)) {
+    return sendJson(res, 400, { message: INVALID_CAMPUS_DOMAIN_ERROR })
   }
 
   const { code, challengeToken, expiresInMinutes } = createChallenge(email, config.secret, purpose)

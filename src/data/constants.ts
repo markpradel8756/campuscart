@@ -4,6 +4,8 @@ import { BROWSE_CATEGORIES } from './categories'
 export const money = (value: number) => `₱${value.toLocaleString('en-PH')}`
 
 export const STUDENT_ID_PATTERN = /^\d{3}-\d{5}$/
+export const CAMPUS_EMAIL_PATTERN = /^[a-z0-9._%+-]+@carsu\.edu\.ph$/
+export const INVALID_CAMPUS_DOMAIN_ERROR = 'Invalid email domain. Please use your @carsu.edu.ph email address only.'
 
 export function formatStudentId(raw: string): string {
   const digits = raw.replace(/\D/g, '').slice(0, 8)

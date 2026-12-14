@@ -4,7 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
 import { COLLEGES, isCollege } from '../data/colleges'
-import { STUDENT_ID_PATTERN, formatStudentId } from '../data/constants'
+import {
+  CAMPUS_EMAIL_PATTERN,
+  INVALID_CAMPUS_DOMAIN_ERROR,
+  STUDENT_ID_PATTERN,
+  formatStudentId,
+} from '../data/constants'
 import { api, ApiError, isDuplicateEmailError } from '../services/api'
 import {
   clearApiPasswordReset,
@@ -248,18 +253,22 @@ function onRegisterEmailInput() {
     delete next.email
     errors.value = next
   }
-  if (formError.value === DUPLICATE_EMAIL_ERROR) {
+  if (formError.value === DUPLICATE_EMAIL_ERROR || formError.value === INVALID_CAMPUS_DOMAIN_ERROR) {
     formError.value = ''
   }
 }
 
-function showDuplicateEmailError(email: string) {
-  recordRegisteredEmail(email)
+function showRegisterEmailError(email: string, message: string, markRegistered = false) {
+  if (markRegistered) recordRegisteredEmail(email)
   resetRegisterVerify()
   reg.email = email
   formError.value = ''
-  errors.value = { ...errors.value, email: DUPLICATE_EMAIL_ERROR }
+  errors.value = { ...errors.value, email: message }
   nextTick(() => root.value?.querySelector<HTMLInputElement>('#register-email')?.focus())
+}
+
+function showDuplicateEmailError(email: string) {
+  showRegisterEmailError(email, DUPLICATE_EMAIL_ERROR, true)
 }
 
 async function submitRegisterDetails() {
@@ -277,6 +286,7 @@ async function submitRegisterDetails() {
   }
   if (!college) e.college = 'Select your college.'
   if (!EMAIL_PATTERN.test(email)) e.email = 'Enter a valid email address.'
+  else if (!CAMPUS_EMAIL_PATTERN.test(email)) e.email = INVALID_CAMPUS_DOMAIN_ERROR
   else if (store.isEmailAlreadyRegistered(email)) e.email = DUPLICATE_EMAIL_ERROR
   if (!reg.password) e.password = 'Enter a password.'
   else if (reg.password.length < 6) e.password = 'Password must be at least 6 characters.'
@@ -343,6 +353,10 @@ async function submitRegisterVerify() {
 
   await submitToApi(async (options) => {
     const email = regVerify.email.trim().toLowerCase()
+    if (!CAMPUS_EMAIL_PATTERN.test(email)) {
+      showRegisterEmailError(email, INVALID_CAMPUS_DOMAIN_ERROR)
+      return
+    }
     if (store.isEmailAlreadyRegistered(email)) {
       showDuplicateEmailError(email)
       return
@@ -351,7 +365,6 @@ async function submitRegisterVerify() {
     if (options.signal.aborted) return
     clearRemovedUser(email)
 
-    let registeredLocally = false
     try {
       await api.register({
         firstName: reg.firstName.trim(),
@@ -368,23 +381,15 @@ async function submitRegisterVerify() {
       if (
         error instanceof ApiError &&
         error.status === 400 &&
-        /campus email/i.test(error.message)
+        /campus email|invalid email domain/i.test(error.message)
       ) {
-        if (store.isEmailAlreadyRegistered(email) || hasApiPasswordReset(email)) {
-          showDuplicateEmailError(email)
-          return
-        }
-        const saved = await saveApiPasswordReset(email, reg.password)
-        if (!saved) {
-          throw new ApiError('Could not save your account in this browser. Check storage settings and try again.')
-        }
-        registeredLocally = true
-      } else {
-        throw error
+        showRegisterEmailError(email, INVALID_CAMPUS_DOMAIN_ERROR)
+        return
       }
+      throw error
     }
     if (options.signal.aborted) return
-    if (!registeredLocally) clearApiPasswordReset(email)
+    clearApiPasswordReset(email)
     recordRegisteredEmail(email)
     saveApiProfileCache({
       id: `user-${email}`,
@@ -627,7 +632,7 @@ async function submitForgotReset() {
               v-model="reg.email"
               class="input"
               type="email"
-              placeholder="you@gmail.com"
+              placeholder="you@carsu.edu.ph"
               required
               autocomplete="email"
               :aria-invalid="!!errors.email"
@@ -635,7 +640,7 @@ async function submitForgotReset() {
               @input="onRegisterEmailInput"
             />
             <span v-if="errors.email" id="register-email-error" class="field-error" role="alert">{{ errors.email }}</span>
-            <span v-else id="register-email-hint" class="field-hint">We’ll send a 6-digit verification code to confirm this is a real email.</span>
+            <span v-else id="register-email-hint" class="field-hint">Use your @carsu.edu.ph email. We’ll send a 6-digit verification code to confirm it.</span>
           </label>
           <div class="field span-2">
             <label class="field-label" for="register-password">Password</label>
