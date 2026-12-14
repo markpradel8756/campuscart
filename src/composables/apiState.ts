@@ -1,7 +1,7 @@
 import { ref, shallowRef } from 'vue'
 import { api, ApiError, apiEnabled } from '../services/api'
 import type { ApiCategory, ApiPayout, ApiProfile, ApiStore } from '../services/api'
-import type { Account, AppNotification, Order, OrderStatus, Product, ProductReport, Review, SellerStatus, VendorApplication } from '../types'
+import type { Account, AppNotification, GCashPaymentDetails, Order, OrderStatus, Product, ProductReport, Review, SellerStatus, VendorApplication } from '../types'
 import { isCollege, type College } from '../data/colleges'
 
 export const apiProducts = shallowRef<Product[]>([])
@@ -56,6 +56,7 @@ export interface OrderOverride {
   reviewedProductIds?: number[]
   payment?: string
   paymentStatus?: 'Paid' | 'Pending'
+  gcash?: GCashPaymentDetails
   location?: string
   time?: string
 }
@@ -77,6 +78,11 @@ function readOrderOverrides(): Record<string, OrderOverride> {
   }
 }
 
+export function hasOrderOverride(orderId: string): boolean {
+  if (!orderId) return false
+  return Boolean(readOrderOverrides()[orderId])
+}
+
 export function saveOrderOverride(orderId: string, patch: OrderOverride) {
   if (!orderId) return
   try {
@@ -89,6 +95,7 @@ export function saveOrderOverride(orderId: string, patch: OrderOverride) {
     if (patch.reviewed !== undefined) definedPatch.reviewed = patch.reviewed
     if (patch.payment !== undefined) definedPatch.payment = patch.payment
     if (patch.paymentStatus !== undefined) definedPatch.paymentStatus = patch.paymentStatus
+    if (patch.gcash !== undefined) definedPatch.gcash = patch.gcash
     if (patch.location !== undefined) definedPatch.location = patch.location
     if (patch.time !== undefined) definedPatch.time = patch.time
     const mergedReviewedIds =
@@ -106,9 +113,64 @@ export function saveOrderOverride(orderId: string, patch: OrderOverride) {
   }
 }
 
+function enrichOrderItems(order: Order, imageMap: Record<string, string>): Order {
+  if (!order.items.length) return order
+  const productsById = new Map(apiProducts.value.map((p) => [p.id, p]))
+  const productsByName = new Map(apiProducts.value.map((p) => [p.name.trim().toLowerCase(), p]))
+  const storesById = new Map(apiStores.value.map((s) => [s.id, s.name]))
+
+  let changed = false
+  const items = order.items.map((item) => {
+    const prod = item.product
+    const matched =
+      (prod.id > 0 ? productsById.get(prod.id) : undefined) ??
+      productsByName.get(prod.name.trim().toLowerCase())
+    const resolvedId = prod.id > 0 ? prod.id : matched?.id ?? 0
+    const cachedImage = resolvedId > 0 ? imageMap[String(resolvedId)] : ''
+    const resolvedImage = prod.image || matched?.image || cachedImage || ''
+    const needsStore = !prod.store || prod.store === 'Campus seller'
+    const resolvedStore =
+      (needsStore
+        ? matched?.store || (prod.storeId ? storesById.get(prod.storeId) : undefined) || (matched?.storeId ? storesById.get(matched.storeId) : undefined)
+        : undefined) || prod.store || 'Campus seller'
+    const resolvedStoreId = prod.storeId ?? matched?.storeId
+    const resolvedStoreOwnerId = prod.storeOwnerId ?? matched?.storeOwnerId
+    const resolvedCategory =
+      prod.category && prod.category !== 'Uncategorized' ? prod.category : matched?.category || prod.category
+
+    if (
+      resolvedId === prod.id &&
+      resolvedImage === prod.image &&
+      resolvedStore === prod.store &&
+      resolvedStoreId === prod.storeId &&
+      resolvedStoreOwnerId === prod.storeOwnerId &&
+      resolvedCategory === prod.category
+    ) {
+      return item
+    }
+    changed = true
+    return {
+      ...item,
+      product: {
+        ...prod,
+        id: resolvedId,
+        image: resolvedImage,
+        store: resolvedStore,
+        storeId: resolvedStoreId,
+        storeOwnerId: resolvedStoreOwnerId,
+        category: resolvedCategory,
+      },
+    }
+  })
+
+  return changed ? { ...order, items } : order
+}
+
 export function mergeOrderOverrides(list: Order[]): Order[] {
   const map = readOrderOverrides()
-  return list.map((o) => {
+  const imageMap = readProductImages()
+  return list.map((raw) => {
+    const o = enrichOrderItems(raw, imageMap)
     const patch = map[o.id]
     if (!patch) return o
     const buyerConfirmed = Boolean(o.buyerConfirmed || patch.buyerConfirmed)
@@ -133,6 +195,7 @@ export function mergeOrderOverrides(list: Order[]): Order[] {
       reviewedProductIds,
       payment: patch.payment || o.payment,
       paymentStatus: patch.paymentStatus || o.paymentStatus,
+      gcash: patch.gcash || o.gcash,
       location: patch.location || o.location,
       time: patch.time || o.time,
     }
@@ -404,6 +467,8 @@ export function loadCatalog(force = false, silent = false): Promise<void> {
       apiProducts.value = mergeProductImages(prods)
       if (cats.length) apiCategories.value = cats
       if (stores.length) apiStores.value = stores
+      if (apiMyOrders.value.length) apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)
+      if (apiStoreOrders.value.length) apiStoreOrders.value = mergeOrderOverrides(apiStoreOrders.value)
       catalogStatus.value = 'ready'
       catalogError.value = ''
     } catch (error) {
@@ -856,6 +921,8 @@ export function syncApiStateFromStorage(key: string | null) {
   if (key === null || key === productImagesKey) {
     if (apiProducts.value.length) apiProducts.value = mergeProductImages(apiProducts.value)
     if (apiMyProducts.value.length) apiMyProducts.value = mergeProductImages(apiMyProducts.value)
+    if (apiMyOrders.value.length) apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)
+    if (apiStoreOrders.value.length) apiStoreOrders.value = mergeOrderOverrides(apiStoreOrders.value)
   }
 
   if (key === null || key === removedUsersKey) {

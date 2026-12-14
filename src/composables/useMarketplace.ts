@@ -49,12 +49,14 @@ import {
   getRejectedApplicationForEmail,
   getSavedApprovedApplications,
   hasApiToken,
+  hasOrderOverride,
   isUserRemoved,
   loadAdminApplications,
   loadAdminData,
   loadBuyerData,
   loadCatalog,
   loadSellerData,
+  mergeOrderOverrides,
   purgeApiAccountCache,
   readApiProfileCache,
   recordApprovedApplication,
@@ -797,6 +799,86 @@ function showAllProducts() {
   filters.savedOnly = false
 }
 
+const pendingCartSyncs = new Set<Promise<unknown>>()
+
+function orderItemsSignature(items: CartItem[]): string {
+  return items
+    .map((i) => `${i.product.id > 0 ? `id:${i.product.id}` : `n:${i.product.name.trim().toLowerCase()}`}:${i.qty}`)
+    .sort()
+    .join('|')
+}
+
+function orderItemsNameSignature(items: CartItem[]): string {
+  return items
+    .map((i) => `${i.product.name.trim().toLowerCase()}:${i.qty}`)
+    .sort()
+    .join('|')
+}
+
+function reconcileDuplicateLocalOrders() {
+  if (!apiEnabled || !db.orders.length) return
+  const serverOrders = [...apiMyOrders.value, ...apiStoreOrders.value]
+  if (!serverOrders.length) return
+
+  const matchedApiIds = new Set<string>()
+  const duplicateLocalIds = new Set<string>()
+  let overridesUpdated = false
+
+  for (const localOrder of db.orders) {
+    if (!localOrder.id.startsWith('CM-L') || !localOrder.buyerId.startsWith('api-')) continue
+    const localNum = localOrder.id.replace(/\D/g, '')
+    const localSig = orderItemsSignature(localOrder.items)
+    const localNameSig = orderItemsNameSignature(localOrder.items)
+
+    const match = serverOrders.find((apiOrder) => {
+      if (matchedApiIds.has(apiOrder.id)) return false
+      if (apiOrder.buyerId && localOrder.buyerId && apiOrder.buyerId !== localOrder.buyerId) return false
+      const sameItems =
+        orderItemsSignature(apiOrder.items) === localSig ||
+        orderItemsNameSignature(apiOrder.items) === localNameSig
+      if (!sameItems) return false
+      const apiNum = apiOrder.id.replace(/\D/g, '')
+      if (localNum && apiNum === localNum) return true
+      return !hasOrderOverride(apiOrder.id) && apiOrder.status === localOrder.status
+    })
+
+    if (!match) continue
+    matchedApiIds.add(match.id)
+    duplicateLocalIds.add(localOrder.id)
+
+    for (const rev of db.reviews) {
+      if (rev.orderId === localOrder.id) rev.orderId = match.id
+    }
+
+    saveOrderOverride(match.id, {
+      status: localOrder.status !== 'Pending' ? localOrder.status : undefined,
+      buyerConfirmed: localOrder.buyerConfirmed || undefined,
+      sellerConfirmed: localOrder.sellerConfirmed || undefined,
+      reviewed: localOrder.reviewed || undefined,
+      reviewedProductIds: localOrder.reviewedProductIds,
+      payment: localOrder.payment || undefined,
+      paymentStatus: localOrder.paymentStatus,
+      gcash: localOrder.gcash,
+      location: localOrder.location || undefined,
+      time: localOrder.time || undefined,
+    })
+    overridesUpdated = true
+  }
+
+  if (duplicateLocalIds.size) {
+    db.orders = db.orders.filter((o) => !duplicateLocalIds.has(o.id))
+    flushSave()
+  }
+  if (overridesUpdated) {
+    if (apiMyOrders.value.length) apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)
+    if (apiStoreOrders.value.length) apiStoreOrders.value = mergeOrderOverrides(apiStoreOrders.value)
+  }
+}
+
+if (apiEnabled) {
+  watch([apiMyOrders, apiStoreOrders], reconcileDuplicateLocalOrders, { immediate: true })
+}
+
 function addToCartInternal(product: Product, qty: number, announce = true) {
   const lines = userData.value.cart
   const existing = lines.find((l) => l.productId === product.id)
@@ -812,7 +894,9 @@ function addToCartInternal(product: Product, qty: number, announce = true) {
 
   const activeToken = getApiToken()
   if (apiEnabled && activeToken) {
-    void api.addToCart(activeToken, product.id, added).catch(() => {})
+    const syncReq = api.addToCart(activeToken, product.id, added).catch(() => {})
+    pendingCartSyncs.add(syncReq)
+    void syncReq.finally(() => pendingCartSyncs.delete(syncReq))
   }
   if (announce) showToast(`Added ${added} × ${product.name} to your cart.`)
 }
@@ -847,11 +931,47 @@ async function placeOrder(payment: string, location: string, time: string, gcash
   if (!acc) return []
 
   const paymentStatus: 'Paid' | 'Pending' = gcash ? 'Paid' : 'Pending'
+  const cartSnapshot: CartItem[] = cart.value.map((item) => ({ product: { ...item.product }, qty: item.qty }))
   const activeToken = getApiToken()
+
   if (apiEnabled && activeToken) {
+    if (pendingCartSyncs.size) {
+      await Promise.allSettled([...pendingCartSyncs])
+    }
+    const beforeIds = new Set(apiMyOrders.value.map((o) => o.id))
+
+    const runApiCheckout = async (): Promise<Order[]> => {
+      const fromCheckout = await api.checkout(activeToken, acc.id)
+      if (fromCheckout.length) return fromCheckout
+      // Checkout succeeded (2xx) with a message-only body — fetch /orders/my-orders to retrieve the created order(s).
+      const latest = await api.getMyOrders(activeToken, acc.id).catch(() => [] as Order[])
+      const newlyCreated = latest.filter((o) => !beforeIds.has(o.id))
+      if (newlyCreated.length) return newlyCreated
+      if (latest.length) return [latest[0]!]
+      return []
+    }
+
+    let apiCreated: Order[] = []
+    let checkoutSucceeded = false
     try {
-      const created = await api.checkout(activeToken)
-      if (created) {
+      apiCreated = await runApiCheckout()
+      checkoutSucceeded = true
+    } catch (error) {
+      if (error instanceof ApiError && /cart.*empty|empty.*cart|no items/i.test(error.message) && cartSnapshot.length) {
+        try {
+          for (const item of cartSnapshot) {
+            await api.addToCart(activeToken, item.product.id, item.qty)
+          }
+          apiCreated = await runApiCheckout()
+          checkoutSucceeded = true
+        } catch {
+          // Fall back to local order creation if backend cart/checkout still fails.
+        }
+      }
+    }
+
+    if (checkoutSucceeded && apiCreated.length) {
+      const enriched = apiCreated.map((created) => {
         if (gcash && created.apiId) {
           void api
             .submitPayment(
@@ -862,27 +982,69 @@ async function placeOrder(payment: string, location: string, time: string, gcash
             )
             .catch(() => {})
         }
-        created.payment = payment
-        created.paymentStatus = paymentStatus
-        created.gcash = gcash
-        created.location = location
-        created.time = time
-        saveOrderOverride(created.id, { payment, paymentStatus, location, time })
-        apiMyOrders.value = [created, ...apiMyOrders.value.filter((o) => o.id !== created.id)]
-        userData.value.cart.splice(0)
-        void loadBuyerData()
-        void loadCatalog(true, true)
-        if (isApprovedSeller.value) void loadSellerData()
-        void Promise.resolve(replace('/orders')).then(() => openModal('order-success', { order: created }))
-        return [created]
+        const items = created.items.length
+          ? created.items.map((line) => {
+              const snap =
+                cartSnapshot.find((c) => line.product.id > 0 && c.product.id === line.product.id) ??
+                cartSnapshot.find((c) => c.product.name.trim().toLowerCase() === line.product.name.trim().toLowerCase())
+              if (!snap) return line
+              return {
+                ...line,
+                product: {
+                  ...line.product,
+                  id: line.product.id > 0 ? line.product.id : snap.product.id,
+                  store: !line.product.store || line.product.store === 'Campus seller' ? snap.product.store : line.product.store,
+                  storeId: line.product.storeId ?? snap.product.storeId,
+                  storeOwnerId: line.product.storeOwnerId ?? snap.product.storeOwnerId,
+                  image: line.product.image || snap.product.image,
+                },
+              }
+            })
+          : cartSnapshot
+        const next: Order = {
+          ...created,
+          items,
+          payment,
+          paymentStatus,
+          gcash,
+          location,
+          time,
+        }
+        saveOrderOverride(next.id, { payment, paymentStatus, gcash, location, time })
+        return next
+      })
+
+      const createdIds = new Set(enriched.map((o) => o.id))
+      apiMyOrders.value = mergeOrderOverrides([
+        ...enriched,
+        ...apiMyOrders.value.filter((o) => !createdIds.has(o.id)),
+      ])
+      userData.value.cart.splice(0)
+      void loadBuyerData()
+      void loadCatalog(true, true)
+      if (isApprovedSeller.value) void loadSellerData()
+      void Promise.resolve(replace('/orders')).then(() => openModal('order-success', { order: enriched[0] }))
+      return enriched
+    }
+
+    if (checkoutSucceeded) {
+      // Server accepted checkout (2xx) but /orders/my-orders hasn't returned the row yet — avoid creating a duplicate local order.
+      userData.value.cart.splice(0)
+      await loadBuyerData()
+      void loadCatalog(true, true)
+      if (isApprovedSeller.value) void loadSellerData()
+      const newest = apiMyOrders.value.find((o) => !beforeIds.has(o.id)) ?? apiMyOrders.value[0]
+      if (newest) {
+        saveOrderOverride(newest.id, { payment, paymentStatus, gcash, location, time })
+        apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)
       }
-    } catch {
-      // Fall back to local order creation if backend cart/checkout returns an error.
+      void Promise.resolve(replace('/orders')).then(() => openModal('order-success', { order: newest ?? null }))
+      return newest ? [newest] : []
     }
   }
 
   const byStore = new Map<string, CartItem[]>()
-  for (const item of cart.value) {
+  for (const item of cartSnapshot) {
     const group = byStore.get(item.product.store) ?? []
     group.push({ product: { ...item.product }, qty: item.qty })
     byStore.set(item.product.store, group)

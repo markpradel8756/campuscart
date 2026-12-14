@@ -677,9 +677,22 @@ export const api = {
   async addToCart(token: string, productId: number, quantity: number): Promise<void> {
     await request('/cart/add', { method: 'POST', token, body: { productId, quantity }, ignoreSuccessBody: true })
   },
-  async checkout(token: string): Promise<Order | null> {
+  async checkout(token: string, buyerId = ''): Promise<Order[]> {
     const payload = await request('/orders/checkout', { method: 'POST', token, body: { acceptedPolicy: true } })
-    return orderFromApi(payload)
+    if (Array.isArray(payload)) {
+      return payload.map((entry) => orderFromApi(entry, buyerId)).filter((o): o is Order => o !== null)
+    }
+    const obj = record(payload)
+    if (!obj) return []
+    if (Array.isArray(obj.orders)) {
+      return obj.orders.map((entry) => orderFromApi(entry, buyerId)).filter((o): o is Order => o !== null)
+    }
+    if (obj.order) {
+      const wrapped = orderFromApi(obj.order, buyerId)
+      if (wrapped) return [wrapped]
+    }
+    const single = orderFromApi(obj, buyerId)
+    return single ? [single] : []
   },
   async submitPayment(token: string, orderId: number, method: string, paymentDetails: string): Promise<void> {
     await request('/payments/checkout', {
