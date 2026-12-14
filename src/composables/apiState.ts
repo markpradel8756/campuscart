@@ -615,7 +615,7 @@ export function getApiToken(): string {
   return token
 }
 
-export function purgeApiAccountCache(email: string) {
+export function clearApiAccountCacheForEmail(email: string) {
   try {
     localStorage.removeItem(collegeKey(email))
     localStorage.removeItem(profileKey(email))
@@ -624,6 +624,10 @@ export function purgeApiAccountCache(email: string) {
     // Ignore storage errors.
   }
   clearRejectedApplication(email)
+}
+
+export function purgeApiAccountCache(email: string) {
+  clearApiAccountCacheForEmail(email)
   setApiSession('', null)
 }
 

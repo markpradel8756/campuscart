@@ -42,6 +42,7 @@ import {
   apiStoreReviews,
   apiStores,
   apiUsers,
+  clearApiAccountCacheForEmail,
   clearRejectedApplication,
   getApiToken,
   getRejectedApplicationForEmail,
@@ -69,11 +70,7 @@ const products = computed<Product[]>(() => {
   return [...apiProducts.value, ...db.products.filter((p) => !ids.has(p.id))]
 })
 
-const accounts = computed<Account[]>(() => {
-  if (!apiEnabled || !apiUsers.value.length) return db.accounts
-  const emails = new Set(apiUsers.value.map((u) => u.email.toLowerCase()))
-  return [...apiUsers.value, ...db.accounts.filter((a) => !emails.has(a.email.toLowerCase()))]
-})
+const accounts = computed<Account[]>(() => (apiEnabled ? apiUsers.value : db.accounts))
 
 const vendors = computed<VendorApplication[]>(() => apiEnabled ? apiApplications.value : db.vendors)
 
@@ -495,23 +492,33 @@ async function deleteCurrentAccount(): Promise<{ serverDeleted: boolean }> {
 async function adminDeleteUser(user: Account): Promise<boolean> {
   if (apiEnabled) {
     const activeToken = getApiToken()
-    if (!isAdmin.value || !activeToken || !user.apiId) {
-      showToast('Refresh the server users list and select a server account to delete.')
+    if (!isAdmin.value || !activeToken) {
+      showToast('Sign in as an admin to remove user accounts.')
       return false
     }
-    try {
-      await api.deleteUser(String(user.apiId), activeToken)
-    } catch (error) {
-      const message = error instanceof ApiError && error.status && error.status < 500
-        ? error.message
-        : 'The server could not confirm the account deletion. Refresh the users list to check its status.'
-      showToast(message)
-      return false
+    if (user.apiId) {
+      try {
+        await api.deleteUser(String(user.apiId), activeToken)
+      } catch (error) {
+        const message = error instanceof ApiError && error.status && error.status < 500
+          ? error.message
+          : 'The server could not confirm the account deletion. Refresh the users list to check its status.'
+        showToast(message)
+        return false
+      }
+      apiUsers.value = apiUsers.value.filter((u) => u.apiId !== user.apiId)
     }
-    apiUsers.value = apiUsers.value.filter((u) => u.apiId !== user.apiId)
   }
   const email = normalizeEmail(user.email)
-  db.accounts = db.accounts.filter((a) => a.id !== user.id && normalizeEmail(a.email) !== email)
+  const removedIds = new Set(
+    db.accounts
+      .filter((a) => a.id === user.id || normalizeEmail(a.email) === email)
+      .map((a) => a.id),
+  )
+  db.accounts = db.accounts.filter((a) => !removedIds.has(a.id))
+  for (const id of removedIds) delete db.userData[id]
+  db.vendors = db.vendors.filter((v) => !removedIds.has(v.accountId ?? '') && normalizeEmail(v.email) !== email)
+  clearApiAccountCacheForEmail(email)
   flushSave()
   showToast(`${user.name} was removed.`)
   return true
