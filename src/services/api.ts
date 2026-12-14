@@ -270,7 +270,7 @@ function applicationFromApi(value: unknown): VendorApplication | null {
   const app = record(value)
   if (!app) return null
   const id = number(app.id ?? app.applicationId)
-  if (!Number.isSafeInteger(id)) return null
+  if (!Number.isSafeInteger(id) || id <= 0) return null
   const userObj = record(app.user) ?? record(app.applicant)
   const first = string(userObj?.firstName ?? userObj?.first_name)
   const last = string(userObj?.lastName ?? userObj?.last_name)
@@ -537,14 +537,26 @@ export const api = {
       ignoreSuccessBody: true,
     })
   },
-  async applySeller(token: string, reason: string): Promise<void> {
-    await request('/stores/apply', { method: 'POST', token, body: { reason }, ignoreSuccessBody: true })
+  async applySeller(token: string, reason: string): Promise<number> {
+    const application = record(await request('/stores/apply', { method: 'POST', token, body: { reason } }))
+    const id = number(application?.id)
+    if (!Number.isSafeInteger(id) || id <= 0 || string(application?.status).toUpperCase() !== 'PENDING') {
+      throw new ApiError('The server did not return a pending application ID. Your submission could not be confirmed.')
+    }
+    return id
   },
   async listApplications(token: string): Promise<VendorApplication[]> {
     const payload = await request('/stores/applications', { token })
-    return listFrom(payload, 'applications', 'sellerApplications', 'storeApplications', 'items')
-      .map(applicationFromApi)
-      .filter((a): a is VendorApplication => a !== null)
+    const response = record(payload)
+    const rows = Array.isArray(payload) ? payload : [
+      response?.applications, response?.sellerApplications, response?.storeApplications, response?.items,
+    ].find(Array.isArray)
+    if (!rows) throw new ApiError('The server returned an unexpected application list.')
+    return rows.map((row) => {
+      const application = applicationFromApi(row)
+      if (!application) throw new ApiError('The server returned a seller application without a valid ID.')
+      return application
+    })
   },
   async approveApplication(token: string, id: number): Promise<void> {
     await request(`/stores/applications/${id}/approve`, { method: 'PATCH', token, ignoreSuccessBody: true })

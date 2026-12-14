@@ -300,6 +300,11 @@ const localApplication = computed(() => {
 })
 const myApplication = computed(() => apiEnabled ? null : localApplication.value)
 const unsubmittedApplication = computed(() => apiEnabled ? localApplication.value : null)
+const unconfirmedPendingApplication = computed(() => {
+  const account = currentAccount.value
+  return apiEnabled && account?.sellerStatus === 'pending' && !account.sellerApplicationId
+    && apiProfile.value?.sellerStatus !== 'pending'
+})
 
 // ── Persistence ──────────────────────────────────────────────
 let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -716,7 +721,7 @@ async function submitApplication(data: ApplicationInput) {
     const details = `${data.type} · ${data.category} · ${data.location}`
     const permit = data.permit.trim()
     const reason = `${data.name.trim()} (${details}): ${data.description.trim()}${permit ? ` · Permit: ${permit}` : ''}`
-    await api.applySeller(activeToken, reason)
+    acc.sellerApplicationId = await api.applySeller(activeToken, reason)
     db.vendors = db.vendors.filter((application) => !belongsToApplicant(application, acc))
   } else {
     db.vendors.push({
@@ -934,7 +939,7 @@ export function useMarketplace() {
     adminApplicationsStatus, adminApplicationsError, hasApiToken,
     products, cart, orders, reports, vendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
-    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication, unsubmittedApplication,
+    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication, unsubmittedApplication, unconfirmedPendingApplication,
     hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,

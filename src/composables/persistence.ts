@@ -151,6 +151,9 @@ const parseAccount = (v: unknown): Account | null =>
         campus: str(v.campus, 'Main Campus'),
         notificationsOn: v.notificationsOn !== false,
         sellerStatus: oneOf(v.sellerStatus, SELLER_STATUSES) ? v.sellerStatus : 'none',
+        sellerApplicationId: isNum(v.sellerApplicationId) && Number.isSafeInteger(v.sellerApplicationId) && v.sellerApplicationId > 0
+          ? v.sellerApplicationId
+          : undefined,
         isAdmin: v.isAdmin === true,
         storeName: str(v.storeName),
         storeType: str(v.storeType, 'Student-owned store'),

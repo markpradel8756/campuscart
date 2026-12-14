@@ -6,7 +6,7 @@ import { CATEGORIES, PICKUP_LOCATIONS, STORE_TYPES } from '../data/constants'
 import { ApiError } from '../services/api'
 
 const store = useMarketplace()
-const { currentAccount, isGuest, isAdmin, myApplication, unsubmittedApplication, hasApiToken } = store
+const { currentAccount, isGuest, isAdmin, myApplication, unsubmittedApplication, unconfirmedPendingApplication, hasApiToken } = store
 const needsServerSignIn = computed(() => store.apiEnabled && !hasApiToken.value)
 
 const status = computed<'none' | 'pending' | 'approved' | 'rejected'>(() => {
@@ -14,7 +14,7 @@ const status = computed<'none' | 'pending' | 'approved' | 'rejected'>(() => {
   const appStatus = myApplication.value?.status?.toLowerCase()
   if (accStatus === 'approved' || appStatus === 'approved') return 'approved'
   if (accStatus === 'rejected' || appStatus === 'rejected') return 'rejected'
-  if (accStatus === 'pending' || appStatus === 'pending') return 'pending'
+  if ((accStatus === 'pending' && !unconfirmedPendingApplication.value) || appStatus === 'pending') return 'pending'
   return 'none'
 })
 const reapplying = ref(false)
@@ -153,6 +153,9 @@ const steps = computed(() => [
           <h2 class="panel-title">Your store application</h2>
           <p class="muted" style="font-size: 12.5px; margin: 4px 0 18px">Applying as {{ currentAccount?.name }} · {{ currentAccount?.email }}</p>
           <p v-if="unsubmittedApplication" class="notice">Your previous application is available below as a draft.</p>
+          <p v-else-if="unconfirmedPendingApplication" class="notice">
+            This browser saved a pending status without an application ID. Submit the form to confirm your application with the server.
+          </p>
           <p v-if="needsServerSignIn" class="form-error" role="status">
             Sign out and sign in with an account registered on the CampusCart server, such as a campus email account, to submit an application.
           </p>
@@ -220,6 +223,9 @@ const steps = computed(() => [
               <p v-if="status === 'approved'">{{ currentAccount?.storeName }} is approved. Your seller tools are unlocked, and you can still shop as usual.</p>
               <p v-else-if="status === 'pending'">{{ myApplication?.name || 'Your application' }} is waiting for a campus admin. You can keep shopping while you wait.</p>
               <p v-else>You can update your details and apply again.</p>
+              <p v-if="status === 'pending' && currentAccount?.sellerApplicationId">
+                Application #{{ currentAccount.sellerApplicationId }}
+              </p>
             </div>
           </div>
           <ol class="steps">

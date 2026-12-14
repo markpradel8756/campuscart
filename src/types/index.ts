@@ -110,6 +110,7 @@ export interface Account {
   campus: string
   notificationsOn: boolean
   sellerStatus: SellerStatus
+  sellerApplicationId?: number
   isAdmin?: boolean
   storeId?: number
   storeName: string
