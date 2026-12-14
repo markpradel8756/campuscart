@@ -107,6 +107,7 @@ const parseOrder = (v: unknown): Order | null => {
     location: str(v.location),
     time: str(v.time),
     reviewed: v.reviewed === true,
+    reviewedProductIds: list(v.reviewedProductIds, (n) => (isNum(n) ? Math.floor(n) : null)) ?? undefined,
     buyerConfirmed: v.buyerConfirmed === true,
     sellerConfirmed: v.sellerConfirmed === true,
     buyerId: v.buyerId,
@@ -143,6 +144,8 @@ const parseReview = (v: unknown): Review | null =>
     ? {
         id: v.id,
         orderId: v.orderId,
+        orderItemId: isNum(v.orderItemId) ? Math.floor(v.orderItemId) : undefined,
+        productId: isNum(v.productId) ? Math.floor(v.productId) : undefined,
         store: v.store,
         productName: str(v.productName),
         rating: Math.max(1, Math.min(5, Math.round(v.rating))),

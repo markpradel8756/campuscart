@@ -72,10 +72,25 @@ import {
 const loaded = loadState()
 const db = reactive(loaded.state)
 
-const products = computed<Product[]>(() => {
+const rawProducts = computed<Product[]>(() => {
   if (!apiEnabled || !apiProducts.value.length) return db.products
   const ids = new Set(apiProducts.value.map((p) => p.id))
   return [...apiProducts.value, ...db.products.filter((p) => !ids.has(p.id))]
+})
+
+const products = computed<Product[]>(() => {
+  const allReviews = reviews.value
+  if (!allReviews.length) return rawProducts.value
+  return rawProducts.value.map((p) => {
+    const matching = allReviews.filter(
+      (r) =>
+        r.productId === p.id ||
+        (r.productId === undefined && r.productName && r.productName === p.name && (!r.store || r.store === p.store)),
+    )
+    if (!matching.length) return p
+    const avg = matching.reduce((sum, r) => sum + r.rating, 0) / matching.length
+    return { ...p, rating: avg.toFixed(1) }
+  })
 })
 
 const accounts = computed<Account[]>(() => (apiEnabled ? apiUsers.value : db.accounts))
@@ -170,10 +185,26 @@ const reports = computed<ProductReport[]>(() => {
   return [...apiReports.value, ...db.reports.filter((r) => !r.fromApi && !ids.has(r.id))]
 })
 
+function reviewDedupKey(r: Review): string {
+  const prod = r.productId ? `p:${r.productId}` : `n:${r.productName.trim().toLowerCase()}`
+  return `${r.orderId}|${prod}|${r.text.trim().toLowerCase()}`
+}
+
 const reviews = computed<Review[]>(() => {
   if (!apiEnabled || !apiStoreReviews.value.length) return db.reviews
-  const ids = new Set(apiStoreReviews.value.map((r) => r.id))
-  return [...apiStoreReviews.value, ...db.reviews.filter((r) => !ids.has(r.id))]
+  const seenIds = new Set<number>()
+  const seenKeys = new Set<string>()
+  const merged: Review[] = []
+  for (const list of [db.reviews, apiStoreReviews.value]) {
+    for (const r of list) {
+      const key = reviewDedupKey(r)
+      if (seenIds.has(r.id) || (r.orderId && seenKeys.has(key))) continue
+      seenIds.add(r.id)
+      if (r.orderId) seenKeys.add(key)
+      merged.push(r)
+    }
+  }
+  return merged
 })
 
 const orders = computed<Order[]>(() => {
@@ -381,8 +412,21 @@ const storeOrders = computed(() => {
 })
 const visibleOrders = computed(() => (role.value === 'Admin' ? orders.value : role.value === 'Seller' ? storeOrders.value : myOrders.value))
 const storeReviews = computed(() => {
-  if (apiEnabled && apiStoreReviews.value.length) return apiStoreReviews.value
-  return db.reviews.filter((r) => storeName.value && r.store === storeName.value)
+  const localForStore = db.reviews.filter((r) => storeName.value && r.store === storeName.value)
+  if (!apiEnabled || !apiStoreReviews.value.length) return localForStore
+  const seenIds = new Set<number>()
+  const seenKeys = new Set<string>()
+  const merged: Review[] = []
+  for (const list of [localForStore, apiStoreReviews.value]) {
+    for (const r of list) {
+      const key = reviewDedupKey(r)
+      if (seenIds.has(r.id) || (r.orderId && seenKeys.has(key))) continue
+      seenIds.add(r.id)
+      if (r.orderId) seenKeys.add(key)
+      merged.push(r)
+    }
+  }
+  return merged
 })
 
 const pendingApplications = computed(() => vendors.value.filter((v) => v.status === 'Pending').length)
@@ -876,6 +920,8 @@ function patchOrderEverywhere(orderId: string, patch: Partial<Order>) {
     status: patch.status,
     buyerConfirmed: patch.buyerConfirmed,
     sellerConfirmed: patch.sellerConfirmed,
+    reviewed: patch.reviewed,
+    reviewedProductIds: patch.reviewedProductIds,
     paymentStatus: patch.paymentStatus,
   })
 }
@@ -945,29 +991,100 @@ async function confirmOrder(order: Order, actor: 'buyer' | 'seller') {
   )
 }
 
-async function submitReview(order: Order, rating: number, text: string) {
+let localReviewSeq = 0
+function createUniqueReviewId(): number {
+  const maxExisting = reviews.value.reduce((m, r) => Math.max(m, r.id), 0)
+  localReviewSeq = (localReviewSeq + 1) % 1000
+  return Math.max(Date.now() * 1000 + localReviewSeq, maxExisting + 1)
+}
+
+function isOrderItemReviewed(order: Order, productId: number): boolean {
+  if (order.reviewedProductIds?.includes(productId)) return true
+  if (order.reviewed && !order.reviewedProductIds?.length) return true
+  return reviews.value.some(
+    (r) =>
+      r.orderId === order.id &&
+      (r.productId === productId || (!r.productId && order.items.length === 1 && order.items[0]?.product.id === productId)),
+  )
+}
+
+function getUnreviewedItems(order: Order): CartItem[] {
+  if (order.status !== 'Completed') return []
+  return order.items.filter((item) => !isOrderItemReviewed(order, item.product.id))
+}
+
+function isOrderFullyReviewed(order: Order): boolean {
+  if (!order.items.length) return Boolean(order.reviewed)
+  return order.items.every((item) => isOrderItemReviewed(order, item.product.id))
+}
+
+function getReviewableOrderForProduct(productId: number): Order | null {
+  return (
+    myOrders.value.find(
+      (o) =>
+        o.status === 'Completed' &&
+        o.items.some((item) => item.product.id === productId) &&
+        !isOrderItemReviewed(o, productId),
+    ) ?? null
+  )
+}
+
+async function submitReview(order: Order, rating: number, text: string, targetProductId?: number): Promise<boolean> {
+  if (order.status !== 'Completed') {
+    showToast('You can review an order once it is completed.')
+    return false
+  }
+  const targetItem =
+    (targetProductId !== undefined ? order.items.find((item) => item.product.id === targetProductId) : undefined) ??
+    getUnreviewedItems(order)[0] ??
+    order.items[0]
+  if (!targetItem) return false
+
+  if (isOrderItemReviewed(order, targetItem.product.id)) {
+    showToast('You already submitted a review for this purchase.')
+    return false
+  }
+
+  let serverReviewId: number | null = null
   const activeToken = getApiToken()
-  const orderItemId = order.items[0]?.orderItemId
-  if (apiEnabled && activeToken && orderItemId) {
+  if (apiEnabled && activeToken && targetItem.orderItemId) {
     try {
-      await api.createReview(activeToken, orderItemId, rating, text)
+      serverReviewId = await api.createReview(activeToken, targetItem.orderItemId, rating, text)
     } catch {
-      // Continue saving review locally if backend rejects.
+      // Continue saving review locally if backend rejects repeat purchase reviews.
     }
   }
-  order.reviewed = true
-  const first = order.items[0]?.product
-  db.reviews.unshift({
-    id: nextId(reviews.value.map((r) => r.id)),
+
+  const existingIds = new Set(reviews.value.map((r) => r.id))
+  const reviewId = serverReviewId && !existingIds.has(serverReviewId) ? serverReviewId : createUniqueReviewId()
+  const newReview: Review = {
+    id: reviewId,
     orderId: order.id,
-    store: first?.store ?? 'Campus store',
-    productName: first?.name ?? 'Campus item',
+    orderItemId: targetItem.orderItemId,
+    productId: targetItem.product.id,
+    store: targetItem.product.store || 'Campus store',
+    productName: targetItem.product.name || 'Campus item',
     rating,
     text,
     author: currentAccount.value?.name ?? order.buyerName,
     date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-  })
+  }
+
+  db.reviews.unshift(newReview)
+
+  const reviewedProductIds = [...new Set([...(order.reviewedProductIds ?? []), targetItem.product.id])]
+  const fullyReviewed = order.items.every((item) => reviewedProductIds.includes(item.product.id))
+  const patch: Partial<Order> = { reviewed: fullyReviewed, reviewedProductIds }
+  Object.assign(order, patch)
+  patchOrderEverywhere(order.id, patch)
+  flushSave()
+
+  if (apiEnabled && activeToken) {
+    void loadBuyerData()
+    if (isApprovedSeller.value) void loadSellerData()
+  }
   showToast('Thank you for your review!')
+  return true
 }
 
 // ── Modals ───────────────────────────────────────────────────
@@ -1380,7 +1497,7 @@ export function useMarketplace() {
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
     finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
-    buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, confirmOrder, submitReview, openModal, closeModal, submitApplication,
+    buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, confirmOrder, isOrderItemReviewed, getUnreviewedItems, isOrderFullyReviewed, getReviewableOrderForProduct, submitReview, openModal, closeModal, submitApplication,
     cancelApplication, decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, sendMessage, markNotificationRead, markAllRead,
   }
 }

@@ -52,6 +52,8 @@ export interface OrderOverride {
   status?: OrderStatus
   buyerConfirmed?: boolean
   sellerConfirmed?: boolean
+  reviewed?: boolean
+  reviewedProductIds?: number[]
   payment?: string
   paymentStatus?: 'Paid' | 'Pending'
   location?: string
@@ -79,7 +81,16 @@ export function saveOrderOverride(orderId: string, patch: OrderOverride) {
   if (!orderId) return
   try {
     const map = readOrderOverrides()
-    map[orderId] = { ...map[orderId], ...patch }
+    const prev = map[orderId] ?? {}
+    const mergedReviewedIds =
+      patch.reviewedProductIds || prev.reviewedProductIds
+        ? [...new Set([...(prev.reviewedProductIds ?? []), ...(patch.reviewedProductIds ?? [])])]
+        : undefined
+    map[orderId] = {
+      ...prev,
+      ...patch,
+      ...(mergedReviewedIds ? { reviewedProductIds: mergedReviewedIds } : {}),
+    }
     localStorage.setItem(orderUpdatesKey, JSON.stringify(map))
   } catch {
     // Ignore storage errors.
@@ -93,6 +104,11 @@ export function mergeOrderOverrides(list: Order[]): Order[] {
     if (!patch) return o
     const buyerConfirmed = Boolean(o.buyerConfirmed || patch.buyerConfirmed)
     const sellerConfirmed = Boolean(o.sellerConfirmed || patch.sellerConfirmed)
+    const reviewedProductIds =
+      o.reviewedProductIds || patch.reviewedProductIds
+        ? [...new Set([...(o.reviewedProductIds ?? []), ...(patch.reviewedProductIds ?? [])])]
+        : undefined
+    const reviewed = Boolean(o.reviewed || patch.reviewed)
     const status =
       o.status === 'Cancelled' || patch.status === 'Cancelled'
         ? 'Cancelled'
@@ -104,6 +120,8 @@ export function mergeOrderOverrides(list: Order[]): Order[] {
       status,
       buyerConfirmed,
       sellerConfirmed,
+      reviewed,
+      reviewedProductIds,
       payment: patch.payment || o.payment,
       paymentStatus: patch.paymentStatus || o.paymentStatus,
       location: patch.location || o.location,

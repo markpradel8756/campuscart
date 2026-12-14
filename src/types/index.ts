@@ -71,6 +71,7 @@ export interface Order {
   location: string
   time: string
   reviewed?: boolean
+  reviewedProductIds?: number[]
   buyerConfirmed?: boolean
   sellerConfirmed?: boolean
   buyerId: string
@@ -134,6 +135,8 @@ export interface Account {
 export interface Review {
   id: number
   orderId: string
+  orderItemId?: number
+  productId?: number
   store: string
   productName: string
   rating: number

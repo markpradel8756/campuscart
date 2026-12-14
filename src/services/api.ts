@@ -712,21 +712,31 @@ export const api = {
   async getStoreReviews(token: string): Promise<Review[]> {
     const payload = await request('/reviews/my-store-reviews', { token })
     return listFrom(payload, 'reviews', 'items')
-      .map((item) => {
+      .map((item): Review | null => {
         const r = record(item)
         const id = number(r?.id)
         const rating = number(r?.rating)
         const text = string(r?.comment ?? r?.text)
         if (!Number.isSafeInteger(id) || !text) return null
         const userObj = record(r?.user) ?? record(r?.reviewer)
+        const prodObj = record(r?.product) ?? record(record(r?.orderItem)?.product)
+        const productId = number(r?.productId ?? prodObj?.id)
+        const orderItemId = number(r?.orderItemId ?? record(r?.orderItem)?.id)
+        const rawOrderId = r?.orderId ?? record(r?.orderItem)?.orderId
+        const orderId =
+          typeof rawOrderId === 'number' && Number.isSafeInteger(rawOrderId)
+            ? `CM-${rawOrderId}`
+            : string(rawOrderId)
         const author = [string(userObj?.firstName), string(userObj?.lastName)].filter(Boolean).join(' ')
           || string(userObj?.name)
           || 'Campus buyer'
         return {
           id,
-          orderId: string(r?.orderId),
-          store: string(record(r?.store)?.name),
-          productName: string(record(r?.product)?.name),
+          orderId,
+          orderItemId: Number.isSafeInteger(orderItemId) ? orderItemId : undefined,
+          productId: Number.isSafeInteger(productId) ? productId : undefined,
+          store: string(record(r?.store)?.name) || string(record(prodObj?.store)?.name),
+          productName: string(prodObj?.name) || string(r?.productName),
           rating: Number.isFinite(rating) ? Math.max(1, Math.min(5, Math.round(rating))) : 5,
           text,
           author,
@@ -735,8 +745,11 @@ export const api = {
       })
       .filter((r): r is Review => r !== null)
   },
-  async createReview(token: string, orderItemId: number, rating: number, comment: string): Promise<void> {
-    await request('/reviews', { method: 'POST', token, body: { orderItemId, rating, comment }, ignoreSuccessBody: true })
+  async createReview(token: string, orderItemId: number, rating: number, comment: string): Promise<number | null> {
+    const payload = await request('/reviews', { method: 'POST', token, body: { orderItemId, rating, comment } })
+    const obj = record(record(payload)?.review ?? payload)
+    const id = number(obj?.id)
+    return Number.isSafeInteger(id) && id > 0 ? id : null
   },
   async getNotifications(token: string): Promise<AppNotification[]> {
     const payload = await request('/users/me/notifications', { token })

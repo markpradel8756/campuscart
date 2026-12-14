@@ -31,8 +31,21 @@ const soldOut = computed(() => product.value.stock < 1)
 const saved = computed(() => store.savedIds.value.includes(product.value.id))
 const initials = computed(() => initialsOf(product.value.store))
 const productReviews = computed(() =>
-  store.reviews.value.filter((r) => r.store === product.value.store),
+  store.reviews.value.filter(
+    (r) =>
+      r.productId === product.value.id ||
+      (r.productId === undefined && r.productName && r.productName === product.value.name) ||
+      (!r.productId && !r.productName && r.store === product.value.store),
+  ),
 )
+const reviewableOrder = computed(() =>
+  store.isSignedIn.value ? store.getReviewableOrderForProduct(product.value.id) : null,
+)
+
+function writeProductReview() {
+  if (!reviewableOrder.value) return
+  store.openModal('review', { order: reviewableOrder.value, product: product.value })
+}
 
 function addToCart() {
   store.addToCart(product.value, qty.value)
@@ -130,15 +143,26 @@ function report() {
             </button>
           </div>
 
-          <div v-if="productReviews.length" class="feedback">
-            <h3>What students are saying</h3>
-            <blockquote v-for="r in productReviews.slice(0, 3)" :key="r.id">
-              <span class="stars" :aria-label="`${r.rating} out of 5 stars`">
-                <AppIcon v-for="n in r.rating" :key="n" name="star" :size="12" />
-              </span>
-              <p>“{{ r.text }}”</p>
-              <cite>— {{ r.author }}</cite>
-            </blockquote>
+          <div v-if="productReviews.length || reviewableOrder" class="feedback">
+            <div class="feedback-head">
+              <h3>
+                What students are saying
+                <span v-if="productReviews.length" class="badge badge-outline">{{ productReviews.length }}</span>
+              </h3>
+              <button v-if="reviewableOrder" type="button" class="btn btn-secondary btn-sm" @click="writeProductReview">
+                <AppIcon name="star" :size="13" /> Write a review
+              </button>
+            </div>
+            <div v-if="productReviews.length" class="feedback-list">
+              <blockquote v-for="r in productReviews" :key="r.id">
+                <span class="stars" :aria-label="`${r.rating} out of 5 stars`">
+                  <AppIcon v-for="n in r.rating" :key="n" name="star" :size="12" />
+                </span>
+                <p>“{{ r.text }}”</p>
+                <cite>— {{ r.author }}<template v-if="r.orderId"> · {{ r.orderId }}</template><template v-if="r.date"> · {{ r.date }}</template></cite>
+              </blockquote>
+            </div>
+            <p v-else class="muted" style="font-size: 12.5px">You completed an order for this item ({{ reviewableOrder?.id }}). Share your review!</p>
           </div>
         </div>
       </div>

@@ -36,6 +36,13 @@ const pickupTime = computed(() => {
 
 const sellerConfirmed = computed(() => Boolean(props.order.sellerConfirmed))
 const buyerConfirmed = computed(() => Boolean(props.order.buyerConfirmed))
+const orderFullyReviewed = computed(() => {
+  if (!props.order.items.length) return Boolean(props.order.reviewed)
+  if (props.order.reviewedProductIds?.length) {
+    return props.order.items.every((item) => props.order.reviewedProductIds!.includes(item.product.id))
+  }
+  return Boolean(props.order.reviewed)
+})
 
 const confirmation = computed(() => {
   switch (props.order.status) {
@@ -129,10 +136,10 @@ const isBuyer = computed(() => props.role === 'Buyer')
             v-if="order.status === 'Completed'"
             type="button"
             class="btn btn-secondary btn-sm"
-            :disabled="order.reviewed"
+            :disabled="orderFullyReviewed"
             @click="emit('review', order)"
           >
-            <AppIcon name="star" :size="14" /> {{ order.reviewed ? 'Review submitted' : 'Write a review' }}
+            <AppIcon name="star" :size="14" /> {{ orderFullyReviewed ? 'Review submitted' : 'Write a review' }}
           </button>
         </template>
         <template v-else-if="role === 'Seller'">
