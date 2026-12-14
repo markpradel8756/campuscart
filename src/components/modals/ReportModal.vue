@@ -18,7 +18,7 @@ watch(open, (o) => {
 
 function submit() {
   if (!details.value.trim()) { error.value = 'Please add a few details.'; return }
-  if (modal.product) store.addReport(modal.product.name, reason.value)
+  if (modal.product) void store.addReport(modal.product, `${reason.value}: ${details.value.trim()}`)
   store.closeModal()
 }
 </script>

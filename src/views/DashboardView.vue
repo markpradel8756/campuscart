@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import StatCard from '../components/StatCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -7,10 +7,19 @@ import { useMarketplace } from '../composables/useMarketplace'
 import { money } from '../data/constants'
 
 const store = useMarketplace()
-const { role, products, orders, reports, vendors, storeReviews, pendingOrders, completedOrders, lowStockProducts, pendingApplications, openReports, myProducts, storeOrders, currentAccount, storeName, accounts } = store
+const { role, products, orders, reports, vendors, apiStores, adminDataStatus, storeReviews, pendingOrders, completedOrders, lowStockProducts, pendingApplications, openReports, myProducts, storeOrders, currentAccount, storeName, accounts } = store
+
+onMounted(() => {
+  if (role.value === 'Admin') void store.loadAdminData(true)
+  else if (role.value === 'Seller') void store.loadSellerData()
+})
+
 const approvedCount = computed(() =>
-  vendors.value.filter((v) => v.status === 'Approved').length +
-  accounts.value.filter((a) => a.sellerStatus === 'approved' && !vendors.value.some((v) => v.accountId === a.id)).length,
+  Math.max(
+    apiStores.value.length,
+    vendors.value.filter((v) => v.status === 'Approved').length +
+      accounts.value.filter((a) => a.sellerStatus === 'approved' && !vendors.value.some((v) => v.accountId === a.id)).length,
+  ),
 )
 
 const recentOrders = computed(() => storeOrders.value.slice(0, 4))
@@ -86,10 +95,15 @@ const openReportList = computed(() => reports.value.filter((r) => r.status !== '
   </div>
 
   <div v-else>
-    <header class="page-head">
-      <span class="eyebrow">A thriving campus community</span>
-      <h1>Marketplace overview</h1>
-      <p>Here’s what’s happening across CampusCart.</p>
+    <header class="page-head page-head-row">
+      <div>
+        <span class="eyebrow">A thriving campus community</span>
+        <h1>Marketplace overview</h1>
+        <p>Here’s what’s happening across CampusCart.</p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" :disabled="adminDataStatus === 'loading'" @click="store.loadAdminData(true)">
+        <AppIcon name="refresh" :size="14" /> {{ adminDataStatus === 'loading' ? 'Refreshing…' : 'Refresh' }}
+      </button>
     </header>
 
     <div class="stat-grid six">

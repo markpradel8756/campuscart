@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, watchEffect } from 'vue'
+import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import CatalogFeedback from '../components/CatalogFeedback.vue'
 import QuantityStepper from '../components/QuantityStepper.vue'
@@ -9,6 +10,7 @@ import { catalogStatus, loadCatalog } from '../composables/apiState'
 
 const props = defineProps<{ id: number }>()
 const store = useMarketplace()
+const router = useRouter()
 
 // Looked up from the URL, so /product/3 works on refresh and in shared links.
 const found = computed(() => store.products.value.find((p) => p.id === props.id) ?? null)
@@ -38,6 +40,17 @@ function addToCart() {
 
 function buyNow() {
   store.buyNow(product.value, qty.value)
+}
+
+function messageSeller() {
+  if (product.value.storeOwnerId) {
+    void router.push({
+      name: 'messages',
+      query: { to: String(product.value.storeOwnerId), store: product.value.store },
+    })
+  } else {
+    store.navigate('messages')
+  }
 }
 
 function report() {
@@ -110,7 +123,7 @@ function report() {
           </div>
 
           <div class="detail-links">
-            <button type="button" class="link-btn" @click="store.navigate('messages')">
+            <button type="button" class="link-btn" @click="messageSeller">
               <AppIcon name="message" :size="15" /> Message seller
             </button>
             <button type="button" class="report-link" @click="report">

@@ -20,12 +20,19 @@ const location = ref('')
 const time = ref(defaultPickupTime())
 const locationError = ref('')
 const timeError = ref('')
+const submitting = ref(false)
 
-function submit() {
+async function submit() {
+  if (submitting.value) return
   locationError.value = location.value.trim() ? '' : 'Please enter where you want to meet the seller.'
   timeError.value = time.value ? '' : 'Please choose a preferred pickup time.'
   if (locationError.value || timeError.value) return
-  store.placeOrder(payment.value, location.value.trim(), time.value)
+  submitting.value = true
+  try {
+    await store.placeOrder(payment.value, location.value.trim(), time.value)
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -110,7 +117,7 @@ function submit() {
           <div class="summary-row"><span>Payment</span><strong>{{ payment }}</strong></div>
           <div class="summary-total"><span>Total</span><span>{{ money(cartSubtotal) }}</span></div>
           <div class="summary-actions">
-            <button type="submit" class="btn btn-primary">Place order</button>
+            <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? 'Placing order…' : 'Place order' }}</button>
           </div>
           <p class="safety"><AppIcon name="shield" :size="14" />Stay on campus. Meet in a public place.</p>
         </aside>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import type { AppNotification } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
@@ -6,10 +7,14 @@ import { useMarketplace } from '../composables/useMarketplace'
 const store = useMarketplace()
 const { notifications, unreadCount } = store
 
+onMounted(() => {
+  void store.loadBuyerData()
+})
+
 const icons: Record<string, string> = { marketplace: 'sparkle', orders: 'package', messages: 'message' }
 
 function open(n: AppNotification) {
-  n.read = true
+  store.markNotificationRead(n)
   store.navigate(n.target)
 }
 </script>

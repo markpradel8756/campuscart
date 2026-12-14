@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import type { Product } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
@@ -9,14 +9,14 @@ const store = useMarketplace()
 const { role, storeName } = store
 const products = computed(() => (role.value === 'Admin' ? store.products.value : store.myProducts.value))
 
-function toggle(p: Product) {
-  if (p.stock > 0) {
-    p.stock = 0
-    store.showToast(`${p.name} was deactivated (stock set to 0).`)
-  } else {
-    p.stock = 1
-    store.showToast(`${p.name} is published again (stock set to 1).`)
-  }
+onMounted(() => {
+  if (role.value === 'Admin') void store.loadAdminData(true)
+  else void store.loadSellerData()
+})
+
+async function remove(p: Product) {
+  if (!window.confirm(`Delete "${p.name}" from the marketplace?`)) return
+  await store.deleteProduct(p)
 }
 </script>
 
@@ -72,11 +72,11 @@ function toggle(p: Product) {
             </td>
             <td>
               <div class="table-actions">
-                <button type="button" class="btn btn-secondary btn-sm" @click="store.openModal('product-editor', { product: p })">
+                <button v-if="role === 'Seller'" type="button" class="btn btn-secondary btn-sm" @click="store.openModal('product-editor', { product: p })">
                   <AppIcon name="edit" :size="13" /> Edit
                 </button>
-                <button type="button" class="btn btn-sm" :class="p.stock > 0 ? 'btn-danger' : 'btn-primary'" @click="toggle(p)">
-                  {{ p.stock > 0 ? 'Deactivate' : 'Publish' }}
+                <button type="button" class="btn btn-sm btn-danger" @click="remove(p)">
+                  <AppIcon name="trash" :size="13" /> Delete
                 </button>
               </div>
             </td>

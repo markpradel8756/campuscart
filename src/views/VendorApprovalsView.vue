@@ -1,21 +1,28 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
-const { vendors } = store
-// Newest applications first.
+const { vendors, adminDataStatus } = store
+onMounted(() => {
+  void store.loadAdminData(true)
+})
 const list = computed(() => [...vendors.value].reverse())
 </script>
 
 <template>
   <div>
-    <header class="page-head">
-      <span class="eyebrow">Seller applications</span>
-      <h1>Vendor applications</h1>
-      <p>Review campus businesses before they join the marketplace. Decisions update the applicant’s account right away.</p>
+    <header class="page-head page-head-row">
+      <div>
+        <span class="eyebrow">Seller applications</span>
+        <h1>Vendor applications</h1>
+        <p>Review campus businesses before they join the marketplace. Decisions update the applicant’s account right away.</p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" :disabled="adminDataStatus === 'loading'" @click="store.loadAdminData(true)">
+        <AppIcon name="refresh" :size="14" /> {{ adminDataStatus === 'loading' ? 'Refreshing…' : 'Refresh' }}
+      </button>
     </header>
 
     <div v-if="!list.length" class="empty-state">

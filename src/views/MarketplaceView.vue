@@ -13,6 +13,33 @@ onMounted(() => {
   if (store.apiEnabled && catalogStatus.value === 'idle') void loadCatalog()
 })
 const categories = computed(() => {
+  const apiCats = store.apiCategories.value
+  if (store.apiEnabled && apiCats.length) {
+    const names = new Set<string>(['All items'])
+    const list: { name: string; icon: string }[] = [{ name: 'All items', icon: 'grid' }]
+    const iconFor = (name: string) => {
+      const lower = name.toLowerCase()
+      if (lower.includes('book') || lower.includes('note')) return 'book'
+      if (lower.includes('electr') || lower.includes('tech')) return 'headphones'
+      if (lower.includes('fashion') || lower.includes('cloth') || lower.includes('apparel')) return 'shirt'
+      if (lower.includes('supply') || lower.includes('station')) return 'pencil'
+      if (lower.includes('dorm') || lower.includes('home')) return 'lamp'
+      return 'box'
+    }
+    for (const c of apiCats) {
+      if (!names.has(c.name)) {
+        names.add(c.name)
+        list.push({ name: c.name, icon: iconFor(c.name) })
+      }
+    }
+    for (const p of store.products.value) {
+      if (p.category && !names.has(p.category)) {
+        names.add(p.category)
+        list.push({ name: p.category, icon: iconFor(p.category) })
+      }
+    }
+    return list
+  }
   const known = new Set<string>(CATEGORIES.map((c) => c.name))
   const extra = [...new Set(store.products.value.map((p) => p.category))]
     .filter((name) => name && !known.has(name))

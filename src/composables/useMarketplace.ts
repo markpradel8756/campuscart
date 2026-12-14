@@ -1,7 +1,8 @@
-import { computed, nextTick, reactive, ref, shallowRef, toRef, watch } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import type { Router } from 'vue-router'
 import type {
   Account,
+  AppNotification,
   CartItem,
   ModalName,
   Order,
@@ -11,6 +12,7 @@ import type {
   Product,
   ProductReport,
   ReportStatus,
+  Review,
   RoutePage,
   SortOption,
   UserData,
@@ -20,8 +22,31 @@ import type {
 import { CAMPUSES, DEPARTMENTS, createUserData } from '../data/constants'
 import { loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
-import { api, apiEnabled } from '../services/api'
-import { apiProducts, apiProfile, getApiToken, purgeApiAccountCache, setApiSession } from './apiState'
+import { api, ApiError, apiEnabled } from '../services/api'
+import {
+  adminDataError,
+  adminDataStatus,
+  apiApplications,
+  apiCategories,
+  apiMyOrders,
+  apiMyProducts,
+  apiNotifications,
+  apiPayouts,
+  apiProducts,
+  apiProfile,
+  apiReports,
+  apiStoreOrders,
+  apiStoreReviews,
+  apiStores,
+  apiUsers,
+  getApiToken,
+  loadAdminData,
+  loadBuyerData,
+  loadCatalog,
+  loadSellerData,
+  purgeApiAccountCache,
+  setApiSession,
+} from './apiState'
 
 const loaded = loadState()
 const db = reactive(loaded.state)
@@ -31,11 +56,44 @@ const products = computed<Product[]>(() => {
   const ids = new Set(apiProducts.value.map((p) => p.id))
   return [...apiProducts.value, ...db.products.filter((p) => !ids.has(p.id))]
 })
-const orders = toRef(db, 'orders')
-const reports = toRef(db, 'reports')
-const vendors = toRef(db, 'vendors')
-const reviews = toRef(db, 'reviews')
-const accounts = toRef(db, 'accounts')
+
+const accounts = computed<Account[]>(() => {
+  if (!apiEnabled || !apiUsers.value.length) return db.accounts
+  const emails = new Set(apiUsers.value.map((u) => u.email.toLowerCase()))
+  return [...apiUsers.value, ...db.accounts.filter((a) => !emails.has(a.email.toLowerCase()))]
+})
+
+const vendors = computed<VendorApplication[]>(() => {
+  if (!apiEnabled || !apiApplications.value.length) return db.vendors
+  const ids = new Set(apiApplications.value.map((v) => v.id))
+  return [...apiApplications.value, ...db.vendors.filter((v) => !ids.has(v.id))]
+})
+
+const reports = computed<ProductReport[]>(() => {
+  if (!apiEnabled || !apiReports.value.length) return db.reports
+  const ids = new Set(apiReports.value.map((r) => r.id))
+  return [...apiReports.value, ...db.reports.filter((r) => !ids.has(r.id))]
+})
+
+const reviews = computed<Review[]>(() => {
+  if (!apiEnabled || !apiStoreReviews.value.length) return db.reviews
+  const ids = new Set(apiStoreReviews.value.map((r) => r.id))
+  return [...apiStoreReviews.value, ...db.reviews.filter((r) => !ids.has(r.id))]
+})
+
+const orders = computed<Order[]>(() => {
+  const combined: Order[] = []
+  const seen = new Set<string>()
+  for (const list of [apiMyOrders.value, apiStoreOrders.value, db.orders]) {
+    for (const o of list) {
+      if (!seen.has(o.id)) {
+        seen.add(o.id)
+        combined.push(o)
+      }
+    }
+  }
+  return combined
+})
 
 const routerRef = shallowRef<Router | null>(null)
 export function bindRouter(router: Router) {
@@ -81,15 +139,23 @@ export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 function syncApiAccount(profile: typeof apiProfile.value) {
   if (!profile) return
   const email = normalizeEmail(profile.email)
+  const numericId = Number(profile.id)
   let acc = db.accounts.find((a) => a.email.toLowerCase() === email)
   if (acc) {
+    if (Number.isSafeInteger(numericId)) acc.apiId = numericId
     if (profile.name && profile.name !== email) acc.name = profile.name
     if (profile.studentNumber) acc.studentNumber = profile.studentNumber
     if (profile.college) acc.college = profile.college
     acc.isAdmin = profile.isAdmin === true
+    if (profile.isSeller || profile.storeName) {
+      acc.sellerStatus = 'approved'
+      if (profile.storeName) acc.storeName = profile.storeName
+      if (profile.storeId) acc.storeId = profile.storeId
+    }
   } else {
     acc = {
       id: `api-${profile.id}`,
+      apiId: Number.isSafeInteger(numericId) ? numericId : undefined,
       name: profile.name || email,
       email,
       studentNumber: profile.studentNumber,
@@ -97,9 +163,10 @@ function syncApiAccount(profile: typeof apiProfile.value) {
       department: DEPARTMENTS[0] as string,
       campus: CAMPUSES[0] as string,
       notificationsOn: true,
-      sellerStatus: 'none',
+      sellerStatus: profile.isSeller || profile.storeName ? 'approved' : 'none',
       isAdmin: profile.isAdmin === true,
-      storeName: '',
+      storeId: profile.storeId,
+      storeName: profile.storeName ?? '',
       storeType: 'Student-owned store',
       storePayments: 'Cash on pickup',
     }
@@ -148,7 +215,11 @@ const cart = computed<CartItem[]>(() =>
 )
 const savedIds = computed(() => userData.value.saved)
 const messages = computed(() => userData.value.messages)
-const notifications = computed(() => userData.value.notifications)
+const notifications = computed<AppNotification[]>(() => {
+  if (!apiEnabled || !apiNotifications.value.length) return userData.value.notifications
+  const ids = new Set(apiNotifications.value.map((n) => n.id))
+  return [...apiNotifications.value, ...userData.value.notifications.filter((n) => !ids.has(n.id))]
+})
 
 // ── Derived data ─────────────────────────────────────────────
 const hasActiveFilters = computed(() => filters.condition !== '' || filters.maxPrice !== '')
@@ -173,20 +244,39 @@ const cartCount = computed(() => cart.value.reduce((sum, item) => sum + item.qty
 const cartSubtotal = computed(() => cart.value.reduce((sum, item) => sum + item.qty * item.product.price, 0))
 const unreadCount = computed(() => notifications.value.filter((n) => !n.read).length)
 
-const myProducts = computed(() => products.value.filter((p) => storeName.value && p.store === storeName.value))
-const myOrders = computed(() => db.orders.filter((o) => o.buyerId === currentAccount.value?.id))
-const storeOrders = computed(() => db.orders.filter((o) => o.items.some((i) => storeName.value && i.product.store === storeName.value)))
-const visibleOrders = computed(() => (role.value === 'Admin' ? db.orders : role.value === 'Seller' ? storeOrders.value : myOrders.value))
-const storeReviews = computed(() => db.reviews.filter((r) => storeName.value && r.store === storeName.value))
+const myProducts = computed(() => {
+  if (apiEnabled && apiMyProducts.value.length) return apiMyProducts.value
+  const sid = currentAccount.value?.storeId
+  return products.value.filter((p) => (sid && p.storeId === sid) || (storeName.value && p.store === storeName.value))
+})
+const myOrders = computed(() => {
+  const accId = currentAccount.value?.id
+  const local = db.orders.filter((o) => o.buyerId === accId)
+  if (!apiEnabled || !apiMyOrders.value.length) return local
+  const ids = new Set(apiMyOrders.value.map((o) => o.id))
+  return [...apiMyOrders.value, ...local.filter((o) => !ids.has(o.id))]
+})
+const storeOrders = computed(() => {
+  const local = db.orders.filter((o) => o.items.some((i) => storeName.value && i.product.store === storeName.value))
+  if (!apiEnabled || !apiStoreOrders.value.length) return local
+  const ids = new Set(apiStoreOrders.value.map((o) => o.id))
+  return [...apiStoreOrders.value, ...local.filter((o) => !ids.has(o.id))]
+})
+const visibleOrders = computed(() => (role.value === 'Admin' ? orders.value : role.value === 'Seller' ? storeOrders.value : myOrders.value))
+const storeReviews = computed(() => {
+  if (apiEnabled && apiStoreReviews.value.length) return apiStoreReviews.value
+  return db.reviews.filter((r) => storeName.value && r.store === storeName.value)
+})
 
-const pendingApplications = computed(() => db.vendors.filter((v) => v.status === 'Pending').length)
-const openReports = computed(() => db.reports.filter((r) => r.status !== 'Resolved').length)
+const pendingApplications = computed(() => vendors.value.filter((v) => v.status === 'Pending').length)
+const openReports = computed(() => reports.value.filter((r) => r.status !== 'Resolved').length)
 const pendingOrders = computed(() => storeOrders.value.filter((o) => o.status === 'Pending').length)
 const completedOrders = computed(() => storeOrders.value.filter((o) => o.status === 'Completed').length)
 const lowStockProducts = computed(() => myProducts.value.filter((p) => p.stock <= 2))
 const myApplication = computed(() => {
   const id = currentAccount.value?.id
-  return id ? [...db.vendors].reverse().find((v) => v.accountId === id) ?? null : null
+  const email = currentAccount.value?.email.toLowerCase()
+  return [...vendors.value].reverse().find((v) => (id && v.accountId === id) || (email && v.email.toLowerCase() === email)) ?? null
 })
 
 // ── Persistence ──────────────────────────────────────────────
@@ -283,7 +373,8 @@ async function finishAuth(message: string, redirect: unknown) {
   pendingIntent.value = null
   showToast(message)
   const product = intent ? products.value.find((p) => p.id === intent.productId) : undefined
-  await replace(intent?.type === 'buy-now' && product ? '/checkout' : safeRedirect(redirect))
+  const defaultDest = isAdmin.value ? '/admin' : '/'
+  await replace(intent?.type === 'buy-now' && product ? '/checkout' : safeRedirect(redirect, defaultDest))
   if (!intent || !product) return
   switch (intent.type) {
     case 'add-to-cart':
@@ -355,6 +446,25 @@ async function deleteCurrentAccount(): Promise<{ serverDeleted: boolean }> {
   return { serverDeleted }
 }
 
+async function adminDeleteUser(user: Account): Promise<boolean> {
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken && user.apiId) {
+    try {
+      await api.deleteUser(String(user.apiId), activeToken)
+      apiUsers.value = apiUsers.value.filter((u) => u.id !== user.id)
+      showToast(`${user.name} was removed.`)
+      return true
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not delete user.')
+      return false
+    }
+  }
+  const idx = db.accounts.findIndex((a) => a.id === user.id)
+  if (idx !== -1) db.accounts.splice(idx, 1)
+  showToast(`${user.name} was removed.`)
+  return true
+}
+
 function updateAccount(changes: Partial<Account>): string | null {
   const acc = currentAccount.value
   if (!acc) return 'Please sign in first.'
@@ -365,6 +475,20 @@ function updateAccount(changes: Partial<Account>): string | null {
   }
   const oldStore = acc.storeName
   Object.assign(acc, changes)
+
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    if (changes.name) {
+      const parts = changes.name.trim().split(/\s+/)
+      const firstName = parts[0] || changes.name.trim()
+      const lastName = parts.slice(1).join(' ') || firstName
+      void api.updateProfile(activeToken, { firstName, lastName }).catch(() => {})
+    }
+    if (changes.storeName && changes.storeName !== oldStore) {
+      void api.updateMyStore(activeToken, { name: changes.storeName }).catch(() => {})
+    }
+  }
+
   if (changes.storeName && oldStore && changes.storeName !== oldStore) {
     db.products.forEach((p) => p.store === oldStore && (p.store = changes.storeName!))
     db.vendors.forEach((v) => v.accountId === acc.id && (v.name = changes.storeName!))
@@ -406,6 +530,11 @@ function addToCartInternal(product: Product, qty: number, announce = true) {
   }
   if (existing) existing.qty = nextQty
   else lines.push({ productId: product.id, qty: nextQty })
+
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    void api.addToCart(activeToken, product.id, added).catch(() => {})
+  }
   if (announce) showToast(`Added ${added} × ${product.name} to your cart.`)
 }
 
@@ -434,16 +563,36 @@ function removeFromCart(productId: number) {
   if (index !== -1) lines.splice(index, 1)
 }
 
-function placeOrder(payment: string, location: string, time: string) {
+async function placeOrder(payment: string, location: string, time: string) {
   const acc = currentAccount.value
   if (!acc) return []
+
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    try {
+      const created = await api.checkout(activeToken)
+      if (created) {
+        created.payment = payment
+        created.location = location
+        created.time = time
+        apiMyOrders.value = [created, ...apiMyOrders.value.filter((o) => o.id !== created.id)]
+        userData.value.cart.splice(0)
+        void loadBuyerData()
+        void Promise.resolve(replace('/orders')).then(() => openModal('order-success'))
+        return [created]
+      }
+    } catch {
+      // Fall back to local order creation if backend cart/checkout returns an error.
+    }
+  }
+
   const byStore = new Map<string, CartItem[]>()
   for (const item of cart.value) {
     const group = byStore.get(item.product.store) ?? []
     group.push({ product: { ...item.product }, qty: item.qty })
     byStore.set(item.product.store, group)
   }
-  let n = nextId(db.orders.map((o) => Number(o.id.replace(/\D/g, '')) || 0))
+  let n = nextId(orders.value.map((o) => Number(o.id.replace(/\D/g, '')) || 0))
   const created: Order[] = [...byStore.values()].map((items) => ({
     id: `CM-${n++}`,
     items,
@@ -467,18 +616,38 @@ const STATUS_NOTES: Partial<Record<OrderStatus, string>> = {
   Cancelled: 'was cancelled.',
 }
 
-function setOrderStatus(order: Order, status: OrderStatus, message: string) {
+async function setOrderStatus(order: Order, status: OrderStatus, message: string) {
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken && order.apiId) {
+    try {
+      if (status === 'Cancelled') await api.cancelOrder(activeToken, order.apiId, 'Cancelled by buyer')
+      else if (status === 'Ready for Pickup') await api.markOrderReady(activeToken, order.apiId)
+      else if (status === 'Confirmed') await api.confirmOrderSeller(activeToken, order.apiId)
+      else if (status === 'Completed') await api.confirmOrderBuyer(activeToken, order.apiId)
+    } catch {
+      // Keep local update if backend rejects transition.
+    }
+  }
   order.status = status
   const note = STATUS_NOTES[status]
   if (note && order.buyerId !== currentAccount.value?.id) notify(order.buyerId, `Your order ${order.id} ${note}`, 'orders')
   showToast(message)
 }
 
-function submitReview(order: Order, rating: number, text: string) {
+async function submitReview(order: Order, rating: number, text: string) {
+  const activeToken = getApiToken()
+  const orderItemId = order.items[0]?.orderItemId
+  if (apiEnabled && activeToken && orderItemId) {
+    try {
+      await api.createReview(activeToken, orderItemId, rating, text)
+    } catch {
+      // Continue saving review locally if backend rejects.
+    }
+  }
   order.reviewed = true
   const first = order.items[0]?.product
   db.reviews.unshift({
-    id: nextId(db.reviews.map((r) => r.id)),
+    id: nextId(reviews.value.map((r) => r.id)),
     orderId: order.id,
     store: first?.store ?? 'Campus store',
     productName: first?.name ?? 'Campus item',
@@ -513,11 +682,23 @@ interface ApplicationInput {
   description: string
 }
 
-function submitApplication(data: ApplicationInput) {
+async function submitApplication(data: ApplicationInput) {
   const acc = currentAccount.value
   if (!acc) return
+
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    try {
+      const reason = `${data.name.trim()} (${data.type} · ${data.category} · ${data.location}): ${data.description.trim()}`
+      await api.applySeller(activeToken, reason)
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not submit application to server.')
+      return
+    }
+  }
+
   db.vendors.push({
-    id: nextId(db.vendors.map((v) => v.id)),
+    id: nextId(vendors.value.map((v) => v.id)),
     accountId: acc.id,
     applicant: acc.name,
     email: acc.email,
@@ -536,7 +717,17 @@ function submitApplication(data: ApplicationInput) {
   showToast('Application submitted for review.')
 }
 
-function decideApplication(app: VendorApplication, status: 'Approved' | 'Rejected') {
+async function decideApplication(app: VendorApplication, status: 'Approved' | 'Rejected') {
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken && status === 'Approved') {
+    try {
+      await api.approveApplication(activeToken, app.id)
+      void loadAdminData(true)
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not approve application.')
+      return
+    }
+  }
   app.status = status
   const acc = app.accountId ? db.accounts.find((a) => a.id === app.accountId) : null
   if (acc) {
@@ -547,21 +738,72 @@ function decideApplication(app: VendorApplication, status: 'Approved' | 'Rejecte
   showToast(status === 'Approved' ? `${app.name} was approved.` : `${app.name}'s application was rejected.`)
 }
 
-function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null) {
+async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null) {
   if (editing) {
     Object.assign(editing, data)
     showToast('Your listing has been updated.')
-  } else {
-    db.products.unshift({ ...data, id: nextId(products.value.map((p) => p.id)), store: storeName.value, rating: '' })
-    showToast('Your listing is now live on CampusCart.')
+    return
   }
+
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    try {
+      const catId = data.categoryId ?? apiCategories.value.find((c) => c.name === data.category)?.id ?? apiCategories.value[0]?.id ?? 1
+      const created = await api.createProduct(activeToken, {
+        name: data.name,
+        description: data.description || `${data.condition ? `${data.condition} · ` : ''}${data.name}`,
+        price: data.price,
+        stock: data.stock,
+        categoryId: catId,
+      })
+      if (created) {
+        apiProducts.value = [created, ...apiProducts.value.filter((p) => p.id !== created.id)]
+        apiMyProducts.value = [created, ...apiMyProducts.value.filter((p) => p.id !== created.id)]
+        showToast('Your listing is now live on CampusCart.')
+        return
+      }
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not publish listing.')
+      return
+    }
+  }
+
+  db.products.unshift({ ...data, id: nextId(products.value.map((p) => p.id)), store: storeName.value, rating: '' })
+  showToast('Your listing is now live on CampusCart.')
+}
+
+async function deleteProduct(product: Product) {
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    try {
+      await api.deleteProduct(activeToken, product.id)
+      apiProducts.value = apiProducts.value.filter((p) => p.id !== product.id)
+      apiMyProducts.value = apiMyProducts.value.filter((p) => p.id !== product.id)
+      showToast(`${product.name} was deleted.`)
+      return
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not delete product.')
+      return
+    }
+  }
+  const idx = db.products.findIndex((p) => p.id === product.id)
+  if (idx !== -1) db.products.splice(idx, 1)
+  showToast(`${product.name} was deleted.`)
 }
 
 // ── Reports & messages ───────────────────────────────────────
-function addReport(name: string, reason: string) {
+async function addReport(product: Product, reason: string) {
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    try {
+      await api.reportProduct(activeToken, product.id, reason)
+    } catch {
+      // Keep local report fallback if backend fails.
+    }
+  }
   db.reports.push({
-    id: nextId(db.reports.map((r) => r.id)),
-    name,
+    id: nextId(reports.value.map((r) => r.id)),
+    name: product.name,
     reason,
     status: 'Pending',
     reporter: currentAccount.value?.name ?? 'Campus member',
@@ -569,7 +811,17 @@ function addReport(name: string, reason: string) {
   showToast('Thank you. Your report was submitted.')
 }
 
-function setReportStatus(report: ProductReport, status: ReportStatus) {
+async function setReportStatus(report: ProductReport, status: ReportStatus) {
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken && status === 'Resolved') {
+    try {
+      await api.resolveReport(activeToken, report.id)
+      void loadAdminData(true)
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not resolve report.')
+      return
+    }
+  }
   report.status = status
   showToast(status === 'Resolved' ? 'Report resolved.' : 'Report marked under review.')
 }
@@ -579,20 +831,32 @@ function sendMessage(text: string) {
   list.push({ id: nextId(list.map((m) => m.id)), text, fromMe: true, time: 'Sent · just now' })
 }
 
+function markNotificationRead(n: AppNotification) {
+  n.read = true
+  const activeToken = getApiToken()
+  if (apiEnabled && activeToken) {
+    void api.markNotificationRead(activeToken, n.id).catch(() => {})
+  }
+}
+
 function markAllRead() {
-  notifications.value.forEach((n) => (n.read = true))
+  notifications.value.forEach((n) => {
+    if (!n.read) markNotificationRead(n)
+  })
 }
 
 export function useMarketplace() {
   return {
-    apiEnabled, products, cart, orders, reports, vendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
+    apiEnabled, apiCategories, apiStores, apiPayouts, adminDataStatus, adminDataError,
+    products, cart, orders, reports, vendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
     currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication,
     hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
+    loadCatalog, loadAdminData, loadBuyerData, loadSellerData,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
-    finishApiLogin, logout, deleteCurrentAccount, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
+    finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, submitReview, openModal, closeModal, submitApplication,
-    decideApplication, saveProduct, addReport, setReportStatus, sendMessage, markAllRead,
+    decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, sendMessage, markNotificationRead, markAllRead,
   }
 }

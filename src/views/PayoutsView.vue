@@ -1,21 +1,28 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import StatCard from '../components/StatCard.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 import { money } from '../data/constants'
 
 const store = useMarketplace()
-const { storeName, storeOrders } = store
+const { storeName, storeOrders, apiPayouts } = store
+
+onMounted(() => {
+  void store.loadSellerData()
+})
 
 const orderAmount = (items: (typeof storeOrders.value)[number]['items']) =>
   items.filter((i) => i.product.store === storeName.value).reduce((s, i) => s + i.qty * i.product.price, 0)
 
-const completedPayouts = computed(() =>
-  storeOrders.value
+const completedPayouts = computed(() => {
+  if (apiPayouts.value.length) {
+    return apiPayouts.value.map((p) => ({ id: `PAY-${p.id}`, date: p.date, amount: p.amount }))
+  }
+  return storeOrders.value
     .filter((o) => o.status === 'Completed')
-    .map((o) => ({ id: o.id, date: o.time, amount: orderAmount(o.items) })),
-)
+    .map((o) => ({ id: o.id, date: o.time, amount: orderAmount(o.items) }))
+})
 
 const earned = computed(() => completedPayouts.value.reduce((s, p) => s + p.amount, 0))
 const pending = computed(() =>

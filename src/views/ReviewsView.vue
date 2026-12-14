@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
-const { storeReviews } = useMarketplace()
+const store = useMarketplace()
+const { storeReviews } = store
+onMounted(() => {
+  void store.loadSellerData()
+})
 const summary = computed(() => {
   if (!storeReviews.value.length) return 'No reviews yet'
   const avg = storeReviews.value.reduce((s, r) => s + r.rating, 0) / storeReviews.value.length

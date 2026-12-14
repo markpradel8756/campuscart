@@ -1,18 +1,27 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
-const { reports } = store
+const { reports, adminDataStatus } = store
+onMounted(() => {
+  void store.loadAdminData(true)
+})
 </script>
 
 <template>
   <div>
-    <header class="page-head">
-      <span class="eyebrow">Trust &amp; safety</span>
-      <h1>Product reports</h1>
-      <p>Help keep our campus marketplace safe and trustworthy.</p>
+    <header class="page-head page-head-row">
+      <div>
+        <span class="eyebrow">Trust &amp; safety</span>
+        <h1>Product reports</h1>
+        <p>Help keep our campus marketplace safe and trustworthy.</p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" :disabled="adminDataStatus === 'loading'" @click="store.loadAdminData(true)">
+        <AppIcon name="refresh" :size="14" /> {{ adminDataStatus === 'loading' ? 'Refreshing…' : 'Refresh' }}
+      </button>
     </header>
 
     <div v-if="!reports.length" class="empty-state">

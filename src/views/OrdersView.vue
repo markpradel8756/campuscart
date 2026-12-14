@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import type { Order, OrderStatus } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import OrderCard from '../components/OrderCard.vue'
@@ -7,6 +7,12 @@ import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
 const { visibleOrders: orders, role } = store
+
+onMounted(() => {
+  if (role.value === 'Seller') void store.loadSellerData()
+  else if (role.value === 'Admin') void store.loadAdminData(true)
+  else void store.loadBuyerData()
+})
 
 const tabs: ('All' | OrderStatus)[] = ['All', 'Pending', 'Confirmed', 'Ready for Pickup', 'Completed', 'Cancelled']
 const activeTab = ref<'All' | OrderStatus>('All')

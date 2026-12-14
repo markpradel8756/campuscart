@@ -1,4 +1,18 @@
-import type { Product } from '../types'
+import type {
+  Account,
+  AppNotification,
+  ApplicationStatus,
+  CartItem,
+  ChatMessage,
+  Order,
+  OrderStatus,
+  Product,
+  ProductReport,
+  ReportStatus,
+  Review,
+  SellerStatus,
+  VendorApplication,
+} from '../types'
 
 const baseUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
 export const apiEnabled = baseUrl !== ''
@@ -16,6 +30,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
+}
+
+function listFrom(value: unknown, ...keys: string[]): unknown[] {
+  if (Array.isArray(value)) return value
+  const obj = record(value)
+  if (!obj) return []
+  for (const key of keys) {
+    if (Array.isArray(obj[key])) return obj[key] as unknown[]
+  }
+  return obj.id !== undefined ? [obj] : []
 }
 
 function string(value: unknown): string {
@@ -65,7 +89,6 @@ async function request(path: string, options: RequestOptions = {}): Promise<unkn
       throw new ApiError('CampusCart may still be starting. Please try again in a moment.', response.status)
     }
     if (response.ok && options.ignoreSuccessBody) return
-    // Only parse JSON responses. A Render error or startup page can be HTML.
     const isJson = response.headers.get('content-type')?.includes('application/json')
     const payload: unknown = isJson ? await response.json() : undefined
     if (!response.ok) {
@@ -94,7 +117,7 @@ async function request(path: string, options: RequestOptions = {}): Promise<unkn
   }
 }
 
-function productFromApi(value: unknown): Product {
+function productFromApi(value: unknown): Product | null {
   const item = record(value)
   const id = number(item?.id)
   const name = string(item?.name)
@@ -102,16 +125,194 @@ function productFromApi(value: unknown): Product {
   const stock = number(item?.stock)
   if (!Number.isSafeInteger(id) || id < 1 || !name || !Number.isFinite(price) || price < 0
     || !Number.isSafeInteger(stock) || stock < 0) {
-    throw new ApiError('The API returned a product with an invalid ID, name, price, or stock.')
+    return null
   }
+  const storeObj = record(item?.store)
+  const catObj = record(item?.category)
+  const storeId = number(item?.storeId ?? storeObj?.id)
+  const storeOwnerId = number(storeObj?.ownerId ?? storeObj?.userId)
+  const categoryId = number(item?.categoryId ?? catObj?.id)
   return {
-    id, name, price, stock,
-    category: string(record(item?.category)?.name) || string(item?.category) || 'Uncategorized',
-    store: string(record(item?.store)?.name) || string(item?.store) || 'Campus seller',
+    id,
+    name,
+    price,
+    stock,
+    category: string(catObj?.name) || string(item?.category) || 'Uncategorized',
+    categoryId: Number.isSafeInteger(categoryId) ? categoryId : undefined,
+    store: string(storeObj?.name) || string(item?.store) || 'Campus seller',
+    storeId: Number.isSafeInteger(storeId) ? storeId : undefined,
+    storeOwnerId: Number.isSafeInteger(storeOwnerId) ? storeOwnerId : undefined,
     description: string(item?.description),
     condition: string(item?.condition),
     image: string(item?.imageUrl) || string(item?.image),
     rating: string(item?.rating) || (typeof item?.rating === 'number' ? String(item.rating) : ''),
+  }
+}
+
+function normalizeSellerStatus(rawRole: string, rawStatus: string, hasStore: boolean): SellerStatus {
+  const s = rawStatus.toLowerCase()
+  if (s === 'approved' || s === 'active') return 'approved'
+  if (s === 'pending') return 'pending'
+  if (s === 'rejected' || s === 'declined') return 'rejected'
+  const r = rawRole.toUpperCase()
+  if (hasStore || r === 'SELLER' || r === 'VENDOR') return 'approved'
+  return 'none'
+}
+
+function normalizeAppStatus(value: unknown): ApplicationStatus {
+  const s = string(value).toUpperCase()
+  if (s === 'APPROVED' || s === 'ACCEPTED') return 'Approved'
+  if (s === 'REJECTED' || s === 'DECLINED') return 'Rejected'
+  return 'Pending'
+}
+
+function normalizeReportStatus(value: unknown): ReportStatus {
+  const s = string(value).toUpperCase()
+  if (s === 'RESOLVED' || s === 'CLOSED' || s === 'DISMISSED') return 'Resolved'
+  if (s === 'UNDER_REVIEW' || s === 'REVIEWING' || s === 'IN_REVIEW') return 'Under review'
+  return 'Pending'
+}
+
+function normalizeOrderStatus(value: unknown): OrderStatus {
+  const s = string(value).toUpperCase()
+  if (s.includes('CANCEL')) return 'Cancelled'
+  if (s.includes('COMPLET') || s === 'DELIVERED' || s === 'CONFIRMED_BY_BUYER') return 'Completed'
+  if (s.includes('READY')) return 'Ready for Pickup'
+  if (s.includes('CONFIRM') || s === 'PROCESSING' || s === 'PAID') return 'Confirmed'
+  return 'Pending'
+}
+
+function userFromApi(value: unknown): Account | null {
+  const user = record(value)
+  if (!user) return null
+  const rawId = user.id ?? user.userId ?? user.sub
+  const email = string(user.email).toLowerCase()
+  if (!email || (typeof rawId !== 'number' && !string(rawId))) return null
+  const apiId = number(rawId)
+  const first = string(user.firstName ?? user.first_name)
+  const last = string(user.lastName ?? user.last_name)
+  const name = [first, last].filter(Boolean).join(' ') || string(user.name) || email
+  const roleStr = string(user.role).toUpperCase()
+  const roles = Array.isArray(user.roles) ? user.roles.map((r) => string(r).toUpperCase()) : []
+  const storeObj = record(user.store) ?? (Array.isArray(user.stores) ? record(user.stores[0]) : undefined)
+  const storeId = number(storeObj?.id)
+  const storeName = string(storeObj?.name ?? user.storeName)
+  const isAdmin =
+    roleStr === 'ADMIN' ||
+    roleStr === 'SUPER_ADMIN' ||
+    roles.includes('ADMIN') ||
+    user.isAdmin === true
+  const sellerStatus = normalizeSellerStatus(roleStr, string(user.sellerStatus), Boolean(storeName))
+  return {
+    id: `api-${rawId}`,
+    apiId: Number.isSafeInteger(apiId) ? apiId : undefined,
+    name,
+    email,
+    studentNumber: string(user.studentNumber ?? user.student_number),
+    department: string(user.department) || 'Campus Member',
+    campus: string(record(user.campus)?.name ?? user.campus) || 'Main Campus',
+    notificationsOn: true,
+    sellerStatus,
+    isAdmin,
+    storeId: Number.isSafeInteger(storeId) ? storeId : undefined,
+    storeName,
+    storeType: 'Student-owned store',
+    storePayments: 'Cash on pickup',
+  }
+}
+
+function applicationFromApi(value: unknown): VendorApplication | null {
+  const app = record(value)
+  if (!app) return null
+  const id = number(app.id)
+  if (!Number.isSafeInteger(id)) return null
+  const userObj = record(app.user) ?? record(app.applicant)
+  const first = string(userObj?.firstName ?? userObj?.first_name)
+  const last = string(userObj?.lastName ?? userObj?.last_name)
+  const applicant = [first, last].filter(Boolean).join(' ') || string(userObj?.name) || string(app.applicantName) || 'Campus student'
+  const email = string(userObj?.email ?? app.email).toLowerCase()
+  const userId = app.userId ?? userObj?.id
+  const reason = string(app.reason ?? app.description)
+  const storeName = string(app.storeName ?? app.name) || `${applicant}’s Store`
+  return {
+    id,
+    accountId: userId !== undefined && userId !== null ? `api-${userId}` : null,
+    applicant,
+    email,
+    name: storeName,
+    type: string(app.type) || 'Student-owned store',
+    status: normalizeAppStatus(app.status),
+    permit: string(app.permit) || 'Student seller',
+    campus: string(app.campus) || 'Main Campus',
+    location: string(app.location) || 'Main Campus',
+    category: string(app.category) || 'Campus finds',
+    description: reason,
+  }
+}
+
+function reportFromApi(value: unknown): ProductReport | null {
+  const rep = record(value)
+  if (!rep) return null
+  const id = number(rep.id)
+  if (!Number.isSafeInteger(id)) return null
+  const prod = record(rep.product)
+  const reporterObj = record(rep.reporter) ?? record(rep.user)
+  const reporterName = [string(reporterObj?.firstName), string(reporterObj?.lastName)].filter(Boolean).join(' ')
+    || string(reporterObj?.name)
+    || string(reporterObj?.email)
+    || string(rep.reporter)
+    || 'Campus member'
+  return {
+    id,
+    name: string(prod?.name) || string(rep.productName) || `Product #${rep.productId ?? id}`,
+    reason: string(rep.reason) || 'Reported listing',
+    status: normalizeReportStatus(rep.status),
+    reporter: reporterName,
+  }
+}
+
+function orderFromApi(value: unknown, fallbackBuyerId = ''): Order | null {
+  const o = record(value)
+  if (!o) return null
+  const rawId = number(o.id)
+  if (!Number.isSafeInteger(rawId)) return null
+  const rawItems = listFrom(o.items ?? o.orderItems ?? o.order_items)
+  const items: CartItem[] = rawItems.flatMap((entry) => {
+    const line = record(entry)
+    if (!line) return []
+    const prod = productFromApi(line.product) ?? {
+      id: number(line.productId) || 0,
+      name: string(line.productName ?? record(line.product)?.name) || `Item #${line.productId ?? ''}`,
+      price: Number.isFinite(number(line.price ?? line.unitPrice)) ? number(line.price ?? line.unitPrice) : 0,
+      category: 'Uncategorized',
+      condition: '',
+      store: string(record(o.store)?.name ?? record(record(line.product)?.store)?.name) || 'Campus seller',
+      image: string(record(line.product)?.imageUrl),
+      stock: 1,
+      rating: '',
+    }
+    const qty = Math.max(1, Math.floor(number(line.quantity ?? line.qty) || 1))
+    const orderItemId = number(line.id)
+    return [{ product: prod, qty, orderItemId: Number.isSafeInteger(orderItemId) ? orderItemId : undefined }]
+  })
+  const buyerObj = record(o.buyer) ?? record(o.user)
+  const buyerName = [string(buyerObj?.firstName), string(buyerObj?.lastName)].filter(Boolean).join(' ')
+    || string(buyerObj?.name)
+    || string(buyerObj?.email)
+    || 'Campus buyer'
+  const buyerIdRaw = o.buyerId ?? o.userId ?? buyerObj?.id
+  const delivery = record(o.delivery)
+  return {
+    id: `CM-${rawId}`,
+    apiId: rawId,
+    items,
+    status: normalizeOrderStatus(delivery?.status ?? o.status),
+    payment: string(record(o.payment)?.method ?? o.paymentMethod ?? o.payment) || 'Cash on pickup',
+    location: string(delivery?.location ?? o.pickupLocation ?? o.location) || 'Main Campus',
+    time: string(delivery?.pickupTime ?? o.pickupTime ?? o.createdAt) || new Date().toISOString(),
+    reviewed: o.reviewed === true,
+    buyerId: buyerIdRaw !== undefined && buyerIdRaw !== null ? `api-${buyerIdRaw}` : fallbackBuyerId,
+    buyerName,
   }
 }
 
@@ -121,6 +322,28 @@ export interface ApiProfile {
   email: string
   studentNumber: string
   isAdmin?: boolean
+  isSeller?: boolean
+  storeName?: string
+  storeId?: number
+}
+
+export interface ApiCategory {
+  id: number
+  name: string
+}
+
+export interface ApiStore {
+  id: number
+  name: string
+  ownerId: number
+  ownerName: string
+}
+
+export interface ApiPayout {
+  id: number
+  amount: number
+  status: string
+  date: string
 }
 
 export interface ApiRegistration {
@@ -167,11 +390,37 @@ async function requestAppApi(path: string, body: object, options: RequestFeedbac
 }
 
 export const api = {
-  async listProducts(onSlow: () => void): Promise<Product[]> {
+  async listProducts(onSlow?: () => void): Promise<Product[]> {
     const payload = await request('/products', { onSlow })
-    const items = Array.isArray(payload) ? payload : record(payload)?.products
-    if (!Array.isArray(items)) throw new ApiError('The API returned an unexpected product list format.')
-    return items.map(productFromApi)
+    const items = listFrom(payload, 'products', 'items')
+    return items.map(productFromApi).filter((p): p is Product => p !== null)
+  },
+  async listCategories(): Promise<ApiCategory[]> {
+    const payload = await request('/categories')
+    return listFrom(payload, 'categories', 'items')
+      .map((item) => {
+        const obj = record(item)
+        const id = number(obj?.id)
+        const name = string(obj?.name)
+        return Number.isSafeInteger(id) && name ? { id, name } : null
+      })
+      .filter((c): c is ApiCategory => c !== null)
+  },
+  async listStores(): Promise<ApiStore[]> {
+    const payload = await request('/stores')
+    return listFrom(payload, 'stores', 'items')
+      .map((item) => {
+        const obj = record(item)
+        const id = number(obj?.id)
+        const name = string(obj?.name)
+        const ownerId = number(obj?.ownerId ?? record(obj?.owner)?.id)
+        const owner = record(obj?.owner)
+        const ownerName = [string(owner?.firstName), string(owner?.lastName)].filter(Boolean).join(' ')
+        return Number.isSafeInteger(id) && name
+          ? { id, name, ownerId: Number.isSafeInteger(ownerId) ? ownerId : 0, ownerName }
+          : null
+      })
+      .filter((s): s is ApiStore => s !== null)
   },
   async login(email: string, password: string, options: RequestFeedback): Promise<string> {
     const payload = record(await request('/auth/login', { ...options, body: { email, password } }))
@@ -193,6 +442,9 @@ export const api = {
     const name = [string(user?.firstName), string(user?.lastName)].filter(Boolean).join(' ')
     const roleStr = string(user?.role).toUpperCase()
     const roles = Array.isArray(user?.roles) ? user.roles.map((r) => string(r).toUpperCase()) : []
+    const storeObj = record(user?.store)
+    const storeId = number(storeObj?.id)
+    const storeName = string(storeObj?.name)
     return {
       id: String(id),
       email,
@@ -203,7 +455,23 @@ export const api = {
         roleStr === 'SUPER_ADMIN' ||
         roles.includes('ADMIN') ||
         user?.isAdmin === true,
+      isSeller:
+        roleStr === 'SELLER' ||
+        roleStr === 'VENDOR' ||
+        roles.includes('SELLER') ||
+        Boolean(storeName),
+      storeName: storeName || undefined,
+      storeId: Number.isSafeInteger(storeId) ? storeId : undefined,
     }
+  },
+  async updateProfile(token: string, input: { firstName: string; lastName: string }): Promise<void> {
+    await request('/users/profile', { method: 'PATCH', token, body: input, ignoreSuccessBody: true })
+  },
+  async listUsers(token: string): Promise<Account[]> {
+    const payload = await request('/users', { token })
+    return listFrom(payload, 'users', 'items')
+      .map(userFromApi)
+      .filter((u): u is Account => u !== null)
   },
   async deleteUser(id: string, token: string, options?: RequestFeedback): Promise<void> {
     await request(`/users/${encodeURIComponent(id)}`, {
@@ -212,6 +480,184 @@ export const api = {
       token,
       ignoreSuccessBody: true,
     })
+  },
+  async applySeller(token: string, reason: string): Promise<void> {
+    await request('/stores/apply', { method: 'POST', token, body: { reason }, ignoreSuccessBody: true })
+  },
+  async listApplications(token: string): Promise<VendorApplication[]> {
+    const payload = await request('/stores/applications', { token })
+    return listFrom(payload, 'applications', 'items')
+      .map(applicationFromApi)
+      .filter((a): a is VendorApplication => a !== null)
+  },
+  async approveApplication(token: string, id: number): Promise<void> {
+    await request(`/stores/applications/${id}/approve`, { method: 'PATCH', token, ignoreSuccessBody: true })
+  },
+  async createStore(token: string, name: string): Promise<void> {
+    await request('/stores', { method: 'POST', token, body: { name }, ignoreSuccessBody: true })
+  },
+  async updateMyStore(token: string, body: { name: string }): Promise<void> {
+    await request('/stores/my-store', { method: 'PATCH', token, body, ignoreSuccessBody: true })
+  },
+  async getPayouts(token: string): Promise<ApiPayout[]> {
+    const payload = await request('/stores/payouts', { token })
+    return listFrom(payload, 'payouts', 'items')
+      .map((item) => {
+        const obj = record(item)
+        const id = number(obj?.id)
+        const amount = number(obj?.amount)
+        if (!Number.isSafeInteger(id) || !Number.isFinite(amount)) return null
+        return {
+          id,
+          amount,
+          status: string(obj?.status) || 'Paid',
+          date: string(obj?.createdAt ?? obj?.date) || '',
+        }
+      })
+      .filter((p): p is ApiPayout => p !== null)
+  },
+  async listMyProducts(token: string): Promise<Product[]> {
+    const payload = await request('/products/my-products', { token })
+    return listFrom(payload, 'products', 'items')
+      .map(productFromApi)
+      .filter((p): p is Product => p !== null)
+  },
+  async createProduct(
+    token: string,
+    input: { name: string; description: string; price: number; stock: number; categoryId: number },
+  ): Promise<Product | null> {
+    const payload = await request('/products', { method: 'POST', token, body: input })
+    return productFromApi(payload)
+  },
+  async deleteProduct(token: string, id: number): Promise<void> {
+    await request(`/products/${id}`, { method: 'DELETE', token, ignoreSuccessBody: true })
+  },
+  async reportProduct(token: string, productId: number, reason: string): Promise<void> {
+    await request('/products/report', { method: 'POST', token, body: { productId, reason }, ignoreSuccessBody: true })
+  },
+  async listReports(token: string): Promise<ProductReport[]> {
+    const payload = await request('/products/admin/reports', { token })
+    return listFrom(payload, 'reports', 'items')
+      .map(reportFromApi)
+      .filter((r): r is ProductReport => r !== null)
+  },
+  async resolveReport(token: string, id: number): Promise<void> {
+    await request(`/products/admin/reports/${id}/resolve`, { method: 'PATCH', token, ignoreSuccessBody: true })
+  },
+  async getCart(token: string): Promise<{ productId: number; qty: number }[]> {
+    const payload = await request('/cart', { token })
+    const items = listFrom(payload, 'items', 'cartItems', 'cart')
+    return items
+      .map((item) => {
+        const obj = record(item)
+        const productId = number(obj?.productId ?? record(obj?.product)?.id)
+        const qty = number(obj?.quantity ?? obj?.qty)
+        return Number.isSafeInteger(productId) && productId > 0 && Number.isFinite(qty) && qty > 0
+          ? { productId, qty: Math.floor(qty) }
+          : null
+      })
+      .filter((l): l is { productId: number; qty: number } => l !== null)
+  },
+  async addToCart(token: string, productId: number, quantity: number): Promise<void> {
+    await request('/cart/add', { method: 'POST', token, body: { productId, quantity }, ignoreSuccessBody: true })
+  },
+  async checkout(token: string): Promise<Order | null> {
+    const payload = await request('/orders/checkout', { method: 'POST', token, body: { acceptedPolicy: true } })
+    return orderFromApi(payload)
+  },
+  async getMyOrders(token: string, buyerId = ''): Promise<Order[]> {
+    const payload = await request('/orders/my-orders', { token })
+    return listFrom(payload, 'orders', 'items')
+      .map((item) => orderFromApi(item, buyerId))
+      .filter((o): o is Order => o !== null)
+  },
+  async getStoreOrders(token: string): Promise<Order[]> {
+    const payload = await request('/orders/store-orders', { token })
+    return listFrom(payload, 'orders', 'items')
+      .map((item) => orderFromApi(item))
+      .filter((o): o is Order => o !== null)
+  },
+  async cancelOrder(token: string, orderId: number, reason: string): Promise<void> {
+    await request(`/orders/${orderId}/cancel`, { method: 'PATCH', token, body: { reason }, ignoreSuccessBody: true })
+  },
+  async markOrderReady(token: string, orderId: number): Promise<void> {
+    await request(`/deliveries/${orderId}/ready`, { method: 'PATCH', token, ignoreSuccessBody: true })
+  },
+  async confirmOrderBuyer(token: string, orderId: number): Promise<void> {
+    await request(`/deliveries/${orderId}/confirm-buyer`, { method: 'PATCH', token, ignoreSuccessBody: true })
+  },
+  async confirmOrderSeller(token: string, orderId: number): Promise<void> {
+    await request(`/deliveries/${orderId}/confirm-seller`, { method: 'PATCH', token, ignoreSuccessBody: true })
+  },
+  async getStoreReviews(token: string): Promise<Review[]> {
+    const payload = await request('/reviews/my-store-reviews', { token })
+    return listFrom(payload, 'reviews', 'items')
+      .map((item) => {
+        const r = record(item)
+        const id = number(r?.id)
+        const rating = number(r?.rating)
+        const text = string(r?.comment ?? r?.text)
+        if (!Number.isSafeInteger(id) || !text) return null
+        const userObj = record(r?.user) ?? record(r?.reviewer)
+        const author = [string(userObj?.firstName), string(userObj?.lastName)].filter(Boolean).join(' ')
+          || string(userObj?.name)
+          || 'Campus buyer'
+        return {
+          id,
+          orderId: string(r?.orderId),
+          store: string(record(r?.store)?.name),
+          productName: string(record(r?.product)?.name),
+          rating: Number.isFinite(rating) ? Math.max(1, Math.min(5, Math.round(rating))) : 5,
+          text,
+          author,
+          date: string(r?.createdAt),
+        }
+      })
+      .filter((r): r is Review => r !== null)
+  },
+  async createReview(token: string, orderItemId: number, rating: number, comment: string): Promise<void> {
+    await request('/reviews', { method: 'POST', token, body: { orderItemId, rating, comment }, ignoreSuccessBody: true })
+  },
+  async getNotifications(token: string): Promise<AppNotification[]> {
+    const payload = await request('/users/me/notifications', { token })
+    return listFrom(payload, 'notifications', 'items')
+      .map((item) => {
+        const n = record(item)
+        const id = number(n?.id)
+        const text = string(n?.message ?? n?.text ?? n?.content)
+        if (!Number.isSafeInteger(id) || !text) return null
+        return {
+          id,
+          text,
+          target: 'orders' as AppNotification['target'],
+          read: n?.isRead === true || n?.read === true,
+        }
+      })
+      .filter((n): n is AppNotification => n !== null)
+  },
+  async markNotificationRead(token: string, id: number): Promise<void> {
+    await request(`/users/notifications/${id}/read`, { method: 'PATCH', token, ignoreSuccessBody: true })
+  },
+  async sendMessage(token: string, receiverId: number, content: string): Promise<void> {
+    await request('/messages', { method: 'POST', token, body: { receiverId, content }, ignoreSuccessBody: true })
+  },
+  async getConversation(token: string, otherId: number, myId: number): Promise<ChatMessage[]> {
+    const payload = await request(`/messages/${otherId}`, { token })
+    return listFrom(payload, 'messages', 'items')
+      .map((item) => {
+        const m = record(item)
+        const id = number(m?.id)
+        const text = string(m?.content ?? m?.text)
+        if (!Number.isSafeInteger(id) || !text) return null
+        const senderId = number(m?.senderId)
+        return {
+          id,
+          text,
+          fromMe: senderId === myId,
+          time: string(m?.createdAt) ? new Date(string(m?.createdAt)).toLocaleString() : '',
+        }
+      })
+      .filter((m): m is ChatMessage => m !== null)
   },
   async sendVerificationCode(
     email: string,

@@ -6,16 +6,22 @@ import { useMarketplace } from '../../composables/useMarketplace'
 import { CATEGORIES, CONDITIONS } from '../../data/constants'
 
 const store = useMarketplace()
-const { modal } = store
+const { modal, apiCategories } = store
 const open = computed(() => modal.name === 'product-editor')
 const editing = computed(() => modal.product)
 
-const categories = CATEGORIES.filter((c) => c.name !== 'All items').map((c) => c.name)
+const categoryOptions = computed(() =>
+  apiCategories.value.length
+    ? apiCategories.value
+    : CATEGORIES.filter((c) => c.name !== 'All items').map((c, i) => ({ id: i + 1, name: c.name })),
+)
+
 const form = reactive({
   name: '',
+  description: '',
   price: 1 as number | string,
   stock: 1 as number | string,
-  category: categories[0] as string,
+  category: '',
   condition: 'Like new',
   image: '',
 })
@@ -25,9 +31,10 @@ watch(open, (o) => {
   if (!o) return
   errors.value = {}
   const p = modal.product
+  const defaultCat = categoryOptions.value[0]?.name ?? 'Books'
   Object.assign(form, p
-    ? { name: p.name, price: p.price, stock: p.stock, category: p.category, condition: p.condition, image: p.image }
-    : { name: '', price: '', stock: 1, category: categories[0], condition: 'Like new', image: '' })
+    ? { name: p.name, description: p.description ?? '', price: p.price, stock: p.stock, category: p.category || defaultCat, condition: p.condition || 'Like new', image: p.image }
+    : { name: '', description: '', price: '', stock: 1, category: defaultCat, condition: 'Like new', image: '' })
 })
 
 function onFiles(e: Event) {
@@ -40,7 +47,7 @@ function onFiles(e: Event) {
   reader.readAsDataURL(file)
 }
 
-function save() {
+async function save() {
   const e: Record<string, string> = {}
   const price = Number(form.price)
   const stock = Number(form.stock)
@@ -49,8 +56,18 @@ function save() {
   if (form.stock === '' || !Number.isInteger(stock) || stock < 0) e.stock = 'Stock must be 0 or more.'
   errors.value = e
   if (Object.keys(e).length) return
-  store.saveProduct(
-    { name: form.name.trim(), price, stock, category: form.category, condition: form.condition, image: form.image },
+  const catObj = categoryOptions.value.find((c) => c.name === form.category)
+  await store.saveProduct(
+    {
+      name: form.name.trim(),
+      description: form.description.trim(),
+      price,
+      stock,
+      category: form.category,
+      categoryId: catObj?.id,
+      condition: form.condition,
+      image: form.image,
+    },
     editing.value,
   )
   store.closeModal()
@@ -70,6 +87,10 @@ function save() {
           <input v-model="form.name" class="input" type="text" required />
           <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
         </label>
+        <label class="field span-2">
+          <span>Description</span>
+          <textarea v-model="form.description" class="textarea" placeholder="Condition, details, or pickup notes..." />
+        </label>
         <label class="field">
           <span>Price (₱)</span>
           <input v-model="form.price" class="input" type="number" min="1" required inputmode="numeric" />
@@ -83,7 +104,7 @@ function save() {
         <label class="field">
           <span>Category</span>
           <select v-model="form.category" class="select">
-            <option v-for="c in categories" :key="c">{{ c }}</option>
+            <option v-for="c in categoryOptions" :key="c.id" :value="c.name">{{ c.name }}</option>
           </select>
         </label>
         <label class="field">

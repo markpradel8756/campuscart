@@ -9,6 +9,7 @@ const { currentAccount, isGuest, isAdmin, myApplication } = store
 
 const status = computed(() => currentAccount.value?.sellerStatus ?? 'none')
 const reapplying = ref(false)
+const submitting = ref(false)
 const showForm = computed(() => status.value === 'none' || (status.value === 'rejected' && reapplying.value))
 
 const categories = CATEGORIES.filter((c) => c.name !== 'All items').map((c) => c.name)
@@ -28,7 +29,8 @@ function startReapply() {
   reapplying.value = true
 }
 
-function submit() {
+async function submit() {
+  if (submitting.value) return
   const e: Record<string, string> = {}
   if (form.name.trim().length < 3) e.name = 'Give your store a name (at least 3 characters).'
   if (form.description.trim().length < 10) e.description = 'Tell us a little about what you’ll sell (at least 10 characters).'
@@ -36,9 +38,14 @@ function submit() {
   if (!form.agree) e.agree = 'Please agree to the campus selling guidelines.'
   errors.value = e
   if (Object.keys(e).length) return
-  store.submitApplication(form)
-  reapplying.value = false
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  submitting.value = true
+  try {
+    await store.submitApplication(form)
+    reapplying.value = false
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } finally {
+    submitting.value = false
+  }
 }
 
 const steps = computed(() => [
@@ -124,7 +131,7 @@ const steps = computed(() => [
           <div class="form-actions" style="margin-top: 18px">
             <button v-if="reapplying" type="button" class="btn btn-secondary" @click="reapplying = false">Cancel</button>
             <span v-else />
-            <button type="submit" class="btn btn-primary">Submit application</button>
+            <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? 'Submitting…' : 'Submit application' }}</button>
           </div>
         </form>
 

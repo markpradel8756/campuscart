@@ -28,8 +28,11 @@ export interface Product {
   name: string
   price: number
   category: string
+  categoryId?: number
   condition: string
   store: string
+  storeId?: number
+  storeOwnerId?: number
   image: string
   stock: number
   rating: string
@@ -39,6 +42,7 @@ export interface Product {
 export interface CartItem {
   product: Product
   qty: number
+  orderItemId?: number
 }
 
 /** What is persisted for a cart line; resolved against the live product list. */
@@ -51,6 +55,7 @@ export type OrderStatus = 'Pending' | 'Confirmed' | 'Ready for Pickup' | 'Comple
 
 export interface Order {
   id: string
+  apiId?: number
   /** Snapshot of each product at the time of purchase. */
   items: CartItem[]
   status: OrderStatus
@@ -94,6 +99,7 @@ export type SellerStatus = 'none' | 'pending' | 'approved' | 'rejected'
 
 export interface Account {
   id: string
+  apiId?: number
   name: string
   email: string
   studentNumber: string
@@ -103,6 +109,7 @@ export interface Account {
   notificationsOn: boolean
   sellerStatus: SellerStatus
   isAdmin?: boolean
+  storeId?: number
   storeName: string
   storeType: string
   storePayments: string
