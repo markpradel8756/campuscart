@@ -195,14 +195,18 @@ const reviews = computed<Review[]>(() => {
   const seenIds = new Set<number>()
   const seenKeys = new Set<string>()
   const merged: Review[] = []
-  for (const list of [db.reviews, apiStoreReviews.value]) {
-    for (const r of list) {
-      const key = reviewDedupKey(r)
-      if (seenIds.has(r.id) || (r.orderId && seenKeys.has(key))) continue
-      seenIds.add(r.id)
-      if (r.orderId) seenKeys.add(key)
-      merged.push(r)
-    }
+  for (const r of db.reviews) {
+    if (seenIds.has(r.id)) continue
+    seenIds.add(r.id)
+    if (r.orderId) seenKeys.add(reviewDedupKey(r))
+    merged.push(r)
+  }
+  for (const r of apiStoreReviews.value) {
+    const key = reviewDedupKey(r)
+    if (seenIds.has(r.id) || (r.orderId && seenKeys.has(key))) continue
+    seenIds.add(r.id)
+    if (r.orderId) seenKeys.add(key)
+    merged.push(r)
   }
   return merged
 })
@@ -417,14 +421,18 @@ const storeReviews = computed(() => {
   const seenIds = new Set<number>()
   const seenKeys = new Set<string>()
   const merged: Review[] = []
-  for (const list of [localForStore, apiStoreReviews.value]) {
-    for (const r of list) {
-      const key = reviewDedupKey(r)
-      if (seenIds.has(r.id) || (r.orderId && seenKeys.has(key))) continue
-      seenIds.add(r.id)
-      if (r.orderId) seenKeys.add(key)
-      merged.push(r)
-    }
+  for (const r of localForStore) {
+    if (seenIds.has(r.id)) continue
+    seenIds.add(r.id)
+    if (r.orderId) seenKeys.add(reviewDedupKey(r))
+    merged.push(r)
+  }
+  for (const r of apiStoreReviews.value) {
+    const key = reviewDedupKey(r)
+    if (seenIds.has(r.id) || (r.orderId && seenKeys.has(key))) continue
+    seenIds.add(r.id)
+    if (r.orderId) seenKeys.add(key)
+    merged.push(r)
   }
   return merged
 })
@@ -880,8 +888,9 @@ async function placeOrder(payment: string, location: string, time: string, gcash
     byStore.set(item.product.store, group)
   }
   let n = nextId(orders.value.map((o) => Number(o.id.replace(/\D/g, '')) || 0))
+  const idPrefix = apiEnabled ? 'CM-L' : 'CM-'
   const created: Order[] = [...byStore.values()].map((items) => ({
-    id: `CM-${n++}`,
+    id: `${idPrefix}${n++}`,
     items,
     status: 'Pending',
     payment,
@@ -1001,11 +1010,15 @@ function createUniqueReviewId(): number {
 function isOrderItemReviewed(order: Order, productId: number): boolean {
   if (order.reviewedProductIds?.includes(productId)) return true
   if (order.reviewed && !order.reviewedProductIds?.length) return true
-  return reviews.value.some(
-    (r) =>
-      r.orderId === order.id &&
-      (r.productId === productId || (!r.productId && order.items.length === 1 && order.items[0]?.product.id === productId)),
-  )
+  const matchedItem = order.items.find((item) => item.product.id === productId)
+  return reviews.value.some((r) => {
+    if (r.orderId !== order.id) return false
+    if (r.productId !== undefined) return r.productId === productId
+    if (!matchedItem || order.items.length !== 1) return false
+    const nameMatches = !r.productName || r.productName === matchedItem.product.name
+    const storeMatches = !r.store || r.store === matchedItem.product.store
+    return nameMatches && storeMatches
+  })
 }
 
 function getUnreviewedItems(order: Order): CartItem[] {
@@ -1014,7 +1027,7 @@ function getUnreviewedItems(order: Order): CartItem[] {
 }
 
 function isOrderFullyReviewed(order: Order): boolean {
-  if (!order.items.length) return Boolean(order.reviewed)
+  if (!order.items.length) return Boolean(order.reviewed) || reviews.value.some((r) => r.orderId === order.id)
   return order.items.every((item) => isOrderItemReviewed(order, item.product.id))
 }
 
@@ -1034,16 +1047,21 @@ async function submitReview(order: Order, rating: number, text: string, targetPr
     showToast('You can review an order once it is completed.')
     return false
   }
-  const targetItem =
-    (targetProductId !== undefined ? order.items.find((item) => item.product.id === targetProductId) : undefined) ??
-    getUnreviewedItems(order)[0] ??
-    order.items[0]
-  if (!targetItem) return false
-
-  if (isOrderItemReviewed(order, targetItem.product.id)) {
-    showToast('You already submitted a review for this purchase.')
-    return false
+  let liveOrder = orders.value.find((o) => o.id === order.id) ?? order
+  if (targetProductId !== undefined && isOrderItemReviewed(liveOrder, targetProductId)) {
+    const anotherOrder = getReviewableOrderForProduct(targetProductId)
+    if (anotherOrder) liveOrder = anotherOrder
   }
+
+  const unreviewed = getUnreviewedItems(liveOrder)
+  const targetItem =
+    (targetProductId !== undefined
+      ? unreviewed.find((item) => item.product.id === targetProductId) ??
+        liveOrder.items.find((item) => item.product.id === targetProductId)
+      : undefined) ??
+    unreviewed[0] ??
+    liveOrder.items[0]
+  if (!targetItem) return false
 
   let serverReviewId: number | null = null
   const activeToken = getApiToken()
@@ -1059,24 +1077,25 @@ async function submitReview(order: Order, rating: number, text: string, targetPr
   const reviewId = serverReviewId && !existingIds.has(serverReviewId) ? serverReviewId : createUniqueReviewId()
   const newReview: Review = {
     id: reviewId,
-    orderId: order.id,
+    orderId: liveOrder.id,
     orderItemId: targetItem.orderItemId,
     productId: targetItem.product.id,
     store: targetItem.product.store || 'Campus store',
     productName: targetItem.product.name || 'Campus item',
     rating,
     text,
-    author: currentAccount.value?.name ?? order.buyerName,
+    author: currentAccount.value?.name ?? liveOrder.buyerName,
     date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
   }
 
   db.reviews.unshift(newReview)
 
-  const reviewedProductIds = [...new Set([...(order.reviewedProductIds ?? []), targetItem.product.id])]
-  const fullyReviewed = order.items.every((item) => reviewedProductIds.includes(item.product.id))
+  const reviewedProductIds = [...new Set([...(liveOrder.reviewedProductIds ?? []), targetItem.product.id])]
+  const fullyReviewed = liveOrder.items.every((item) => reviewedProductIds.includes(item.product.id))
   const patch: Partial<Order> = { reviewed: fullyReviewed, reviewedProductIds }
-  Object.assign(order, patch)
-  patchOrderEverywhere(order.id, patch)
+  Object.assign(liveOrder, patch)
+  if (liveOrder !== order) Object.assign(order, patch)
+  patchOrderEverywhere(liveOrder.id, patch)
   flushSave()
 
   if (apiEnabled && activeToken) {

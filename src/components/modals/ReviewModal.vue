@@ -15,15 +15,18 @@ const error = ref('')
 const submitting = ref(false)
 const selectedProductId = ref<number | undefined>(undefined)
 
-const unreviewedItems = computed(() => (modal.order ? store.getUnreviewedItems(modal.order) : []))
+const liveOrder = computed(() =>
+  modal.order ? store.orders.value.find((o) => o.id === modal.order!.id) ?? modal.order : null,
+)
+const unreviewedItems = computed(() => (liveOrder.value ? store.getUnreviewedItems(liveOrder.value) : []))
 const activeItem = computed(() => {
-  if (!modal.order) return null
+  if (!liveOrder.value) return null
   return (
     (selectedProductId.value !== undefined
-      ? modal.order.items.find((i) => i.product.id === selectedProductId.value)
+      ? liveOrder.value.items.find((i) => i.product.id === selectedProductId.value)
       : undefined) ??
     unreviewedItems.value[0] ??
-    modal.order.items[0] ??
+    liveOrder.value.items[0] ??
     null
   )
 })
@@ -37,10 +40,10 @@ function resetForm() {
   const matchPreferred = preferredId !== undefined && unreviewedItems.value.some((i) => i.product.id === preferredId)
   selectedProductId.value = matchPreferred
     ? preferredId
-    : unreviewedItems.value[0]?.product.id ?? modal.order?.items[0]?.product.id
+    : unreviewedItems.value[0]?.product.id ?? liveOrder.value?.items[0]?.product.id
 }
 
-watch([open, () => modal.order?.id, () => modal.product?.id], () => {
+watch([open, () => liveOrder.value?.id, () => modal.product?.id], () => {
   resetForm()
 })
 
@@ -57,11 +60,11 @@ async function submit() {
     error.value = 'Please share a few words about your find.'
     return
   }
-  if (!modal.order || !activeItem.value) return
+  if (!liveOrder.value || !activeItem.value) return
   error.value = ''
   submitting.value = true
   try {
-    const ok = await store.submitReview(modal.order, rating.value, cleanText, activeItem.value.product.id)
+    const ok = await store.submitReview(liveOrder.value, rating.value, cleanText, activeItem.value.product.id)
     if (ok) {
       resetForm()
       store.closeModal()
@@ -79,11 +82,11 @@ async function submit() {
       <h2 :id="titleId">How was your campus find?</h2>
       <p class="modal-desc">Your experience helps other students shop with confidence.</p>
     </template>
-    <div v-if="modal.order && activeItem" class="product-mini">
+    <div v-if="liveOrder && activeItem" class="product-mini">
       <img :src="activeItem.product.image || IMAGE_FALLBACK" :alt="activeItem.product.name" @error="onImageError" />
       <div class="grow">
         <strong>{{ activeItem.product.name }}</strong>
-        <small class="muted" style="display: block; font-weight: 500">Order {{ modal.order.id }}</small>
+        <small class="muted" style="display: block; font-weight: 500">Order {{ liveOrder.id }}</small>
       </div>
     </div>
     <form class="form-stack" novalidate @submit.prevent="submit">

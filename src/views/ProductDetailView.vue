@@ -16,6 +16,7 @@ const router = useRouter()
 const found = computed(() => store.products.value.find((p) => p.id === props.id) ?? null)
 onMounted(() => {
   if (store.apiEnabled && catalogStatus.value === 'idle') void loadCatalog()
+  if (store.apiEnabled && store.isSignedIn.value) void store.loadBuyerData()
 })
 watchEffect(() => {
   if (store.apiEnabled && found.value) document.title = `${found.value.name} · CampusCart`

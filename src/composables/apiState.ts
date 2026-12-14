@@ -82,13 +82,22 @@ export function saveOrderOverride(orderId: string, patch: OrderOverride) {
   try {
     const map = readOrderOverrides()
     const prev = map[orderId] ?? {}
+    const definedPatch: OrderOverride = {}
+    if (patch.status !== undefined) definedPatch.status = patch.status
+    if (patch.buyerConfirmed !== undefined) definedPatch.buyerConfirmed = patch.buyerConfirmed
+    if (patch.sellerConfirmed !== undefined) definedPatch.sellerConfirmed = patch.sellerConfirmed
+    if (patch.reviewed !== undefined) definedPatch.reviewed = patch.reviewed
+    if (patch.payment !== undefined) definedPatch.payment = patch.payment
+    if (patch.paymentStatus !== undefined) definedPatch.paymentStatus = patch.paymentStatus
+    if (patch.location !== undefined) definedPatch.location = patch.location
+    if (patch.time !== undefined) definedPatch.time = patch.time
     const mergedReviewedIds =
       patch.reviewedProductIds || prev.reviewedProductIds
         ? [...new Set([...(prev.reviewedProductIds ?? []), ...(patch.reviewedProductIds ?? [])])]
         : undefined
     map[orderId] = {
       ...prev,
-      ...patch,
+      ...definedPatch,
       ...(mergedReviewedIds ? { reviewedProductIds: mergedReviewedIds } : {}),
     }
     localStorage.setItem(orderUpdatesKey, JSON.stringify(map))

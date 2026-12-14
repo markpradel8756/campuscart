@@ -4,8 +4,10 @@ import type { Order, UserRole } from '../types'
 import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
 import AppIcon from './AppIcon.vue'
 import StatusBadge from './StatusBadge.vue'
+import { useMarketplace } from '../composables/useMarketplace'
 
 const props = defineProps<{ order: Order; role: UserRole }>()
+const marketplace = useMarketplace()
 const emit = defineEmits<{
   cancel: [order: Order]
   confirmPickup: [order: Order]
@@ -36,13 +38,8 @@ const pickupTime = computed(() => {
 
 const sellerConfirmed = computed(() => Boolean(props.order.sellerConfirmed))
 const buyerConfirmed = computed(() => Boolean(props.order.buyerConfirmed))
-const orderFullyReviewed = computed(() => {
-  if (!props.order.items.length) return Boolean(props.order.reviewed)
-  if (props.order.reviewedProductIds?.length) {
-    return props.order.items.every((item) => props.order.reviewedProductIds!.includes(item.product.id))
-  }
-  return Boolean(props.order.reviewed)
-})
+const unreviewedCount = computed(() => marketplace.getUnreviewedItems(props.order).length)
+const orderFullyReviewed = computed(() => marketplace.isOrderFullyReviewed(props.order))
 
 const confirmation = computed(() => {
   switch (props.order.status) {
@@ -133,13 +130,14 @@ const isBuyer = computed(() => props.role === 'Buyer')
             {{ buyerConfirmed ? 'Pickup confirmed' : 'Confirm pickup' }}
           </button>
           <button
-            v-if="order.status === 'Completed'"
+            v-if="order.status === 'Completed' && order.items.length"
             type="button"
             class="btn btn-secondary btn-sm"
             :disabled="orderFullyReviewed"
             @click="emit('review', order)"
           >
-            <AppIcon name="star" :size="14" /> {{ orderFullyReviewed ? 'Review submitted' : 'Write a review' }}
+            <AppIcon name="star" :size="14" />
+            {{ orderFullyReviewed ? 'Review submitted' : unreviewedCount > 1 ? `Write a review (${unreviewedCount} items)` : 'Write a review' }}
           </button>
         </template>
         <template v-else-if="role === 'Seller'">

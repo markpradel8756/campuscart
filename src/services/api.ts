@@ -330,15 +330,19 @@ function orderFromApi(value: unknown, fallbackBuyerId = ''): Order | null {
   const items: CartItem[] = rawItems.flatMap((entry) => {
     const line = record(entry)
     if (!line) return []
+    const prodObj = record(line.product)
+    const fallbackId = number(line.productId ?? line.product_id ?? prodObj?.id)
+    const fallbackPrice = number(line.price ?? line.unitPrice ?? line.unit_price ?? prodObj?.price)
+    const fallbackStock = number(prodObj?.stock)
     const prod = productFromApi(line.product) ?? {
-      id: number(line.productId) || 0,
-      name: string(line.productName ?? record(line.product)?.name) || `Item #${line.productId ?? ''}`,
-      price: Number.isFinite(number(line.price ?? line.unitPrice)) ? number(line.price ?? line.unitPrice) : 0,
-      category: 'Uncategorized',
-      condition: '',
-      store: string(record(o.store)?.name ?? record(record(line.product)?.store)?.name) || 'Campus seller',
-      image: string(record(line.product)?.imageUrl),
-      stock: 1,
+      id: Number.isSafeInteger(fallbackId) && fallbackId > 0 ? fallbackId : 0,
+      name: string(line.productName ?? line.product_name ?? prodObj?.name) || `Item #${Number.isSafeInteger(fallbackId) ? fallbackId : ''}`,
+      price: Number.isFinite(fallbackPrice) && fallbackPrice >= 0 ? fallbackPrice : 0,
+      category: string(record(prodObj?.category)?.name ?? prodObj?.category) || 'Uncategorized',
+      condition: string(prodObj?.condition),
+      store: string(record(o.store)?.name ?? record(prodObj?.store)?.name ?? line.storeName) || 'Campus seller',
+      image: string(prodObj?.imageUrl ?? prodObj?.image),
+      stock: Number.isSafeInteger(fallbackStock) && fallbackStock >= 0 ? fallbackStock : 1,
       rating: '',
     }
     const qty = Math.max(1, Math.floor(number(line.quantity ?? line.qty) || 1))
@@ -723,10 +727,13 @@ export const api = {
         const productId = number(r?.productId ?? prodObj?.id)
         const orderItemId = number(r?.orderItemId ?? record(r?.orderItem)?.id)
         const rawOrderId = r?.orderId ?? record(r?.orderItem)?.orderId
+        const rawOrderStr = string(rawOrderId)
         const orderId =
           typeof rawOrderId === 'number' && Number.isSafeInteger(rawOrderId)
             ? `CM-${rawOrderId}`
-            : string(rawOrderId)
+            : /^\d+$/.test(rawOrderStr)
+              ? `CM-${rawOrderStr}`
+              : rawOrderStr
         const author = [string(userObj?.firstName), string(userObj?.lastName)].filter(Boolean).join(' ')
           || string(userObj?.name)
           || 'Campus buyer'
