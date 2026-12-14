@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { PAYMENT_METHODS, PICKUP_LOCATIONS, money } from '../data/constants'
+import { PAYMENT_METHODS, money } from '../data/constants'
 
 const store = useMarketplace()
 const { cart, cartSubtotal } = store
@@ -16,17 +16,16 @@ function defaultPickupTime() {
 }
 
 const payment = ref<string>(PAYMENT_METHODS[0])
-const location = ref<string>(PICKUP_LOCATIONS[0])
+const location = ref('')
 const time = ref(defaultPickupTime())
-const error = ref('')
+const locationError = ref('')
+const timeError = ref('')
 
 function submit() {
-  if (!time.value) {
-    error.value = 'Please choose a preferred pickup time.'
-    return
-  }
-  error.value = ''
-  store.placeOrder(payment.value, location.value, time.value)
+  locationError.value = location.value.trim() ? '' : 'Please enter where you want to meet the seller.'
+  timeError.value = time.value ? '' : 'Please choose a preferred pickup time.'
+  if (locationError.value || timeError.value) return
+  store.placeOrder(payment.value, location.value.trim(), time.value)
 }
 </script>
 
@@ -81,14 +80,21 @@ function submit() {
             <div class="form-grid">
               <label class="field">
                 <span>Pickup location</span>
-                <select v-model="location" class="select">
-                  <option v-for="l in PICKUP_LOCATIONS" :key="l" :value="l">{{ l }}</option>
-                </select>
+                <input
+                  v-model="location"
+                  class="input"
+                  type="text"
+                  placeholder="e.g. University Library, CCIS lobby, Student Center"
+                  required
+                  :aria-invalid="!!locationError"
+                  aria-describedby="location-error"
+                />
+                <span v-if="locationError" id="location-error" class="field-error">{{ locationError }}</span>
               </label>
               <label class="field">
                 <span>Preferred pickup time</span>
-                <input v-model="time" class="input" type="datetime-local" required :aria-invalid="!!error" aria-describedby="time-error" />
-                <span v-if="error" id="time-error" class="field-error">{{ error }}</span>
+                <input v-model="time" class="input" type="datetime-local" required :aria-invalid="!!timeError" aria-describedby="time-error" />
+                <span v-if="timeError" id="time-error" class="field-error">{{ timeError }}</span>
               </label>
             </div>
             <p class="notice"><AppIcon name="info" :size="15" />Your seller will confirm the pickup schedule after you place your order.</p>
