@@ -24,6 +24,29 @@ export const IMAGE_FALLBACK =
     '</svg>',
   )
 
+export const MAX_PRODUCT_IMAGES = 6
+
+export function normalizeProductImages(images?: readonly string[], fallbackImage?: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (raw?: string) => {
+    const clean = typeof raw === 'string' ? raw.trim() : ''
+    if (!clean || seen.has(clean) || out.length >= MAX_PRODUCT_IMAGES) return
+    seen.add(clean)
+    out.push(clean)
+  }
+  if (Array.isArray(images)) {
+    for (const img of images) push(img)
+  }
+  push(fallbackImage)
+  return out
+}
+
+export function productImagesOf(product?: { image?: string; images?: string[] } | null): string[] {
+  if (!product) return []
+  return normalizeProductImages(product.images, product.image)
+}
+
 export function isValidImageUrl(raw: string): boolean {
   const trimmed = raw.trim()
   if (!trimmed) return true
@@ -42,14 +65,40 @@ export function onImageError(event: Event) {
   img.src = IMAGE_FALLBACK
 }
 
-const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024
+const MAX_IMAGE_FILE_BYTES = 12 * 1024 * 1024
 
-export async function readImageFile(file: File, maxDimension = 800, quality = 0.82): Promise<string> {
+function renderResizedJpeg(img: HTMLImageElement, maxDimension: number, quality: number): string | null {
+  const { naturalWidth: w, naturalHeight: h } = img
+  if (!w || !h) return null
+  const scale = Math.min(1, maxDimension / Math.max(w, h))
+  const targetW = Math.max(1, Math.round(w * scale))
+  const targetH = Math.max(1, Math.round(h * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = targetW
+  canvas.height = targetH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, targetW, targetH)
+  ctx.drawImage(img, 0, 0, targetW, targetH)
+  try {
+    return canvas.toDataURL('image/jpeg', quality)
+  } catch {
+    return null
+  }
+}
+
+export async function readImageFile(
+  file: File,
+  maxDimension = 720,
+  quality = 0.78,
+  maxDataUrlChars = 95_000,
+): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Please choose a valid image file (JPG, PNG, or WebP).')
   }
   if (file.size > MAX_IMAGE_FILE_BYTES) {
-    throw new Error('Image is too large. Please choose a photo under 10 MB.')
+    throw new Error('Image is too large. Please choose a photo under 12 MB.')
   }
 
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
@@ -62,7 +111,10 @@ export async function readImageFile(file: File, maxDimension = 800, quality = 0.
     reader.readAsDataURL(file)
   })
 
-  if (file.type === 'image/svg+xml' || file.type === 'image/gif') {
+  if (file.type === 'image/svg+xml' && rawDataUrl.length <= maxDataUrlChars) {
+    return rawDataUrl
+  }
+  if (file.type === 'image/gif' && rawDataUrl.length <= maxDataUrlChars) {
     return rawDataUrl
   }
 
@@ -75,34 +127,53 @@ export async function readImageFile(file: File, maxDimension = 800, quality = 0.
         return
       }
       const scale = Math.min(1, maxDimension / Math.max(w, h))
-      const targetW = Math.max(1, Math.round(w * scale))
-      const targetH = Math.max(1, Math.round(h * scale))
-
       // Keep small PNGs as-is to preserve transparency.
-      if (file.type === 'image/png' && scale === 1 && rawDataUrl.length < 250_000) {
+      if (file.type === 'image/png' && scale === 1 && rawDataUrl.length <= maxDataUrlChars) {
         resolve(rawDataUrl)
         return
       }
 
-      const canvas = document.createElement('canvas')
-      canvas.width = targetW
-      canvas.height = targetH
-      const ctx = canvas.getContext('2d')
-      if (!ctx) {
-        resolve(rawDataUrl)
-        return
+      let dim = maxDimension
+      let q = quality
+      let output = renderResizedJpeg(img, dim, q) ?? rawDataUrl
+      while (output.length > maxDataUrlChars && (q > 0.45 || dim > 420)) {
+        if (q > 0.5) q = Math.max(0.45, Number((q - 0.12).toFixed(2)))
+        else dim = Math.max(420, Math.round(dim * 0.78))
+        const smaller = renderResizedJpeg(img, dim, q)
+        if (!smaller || smaller.length >= output.length) break
+        output = smaller
       }
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, targetW, targetH)
-      ctx.drawImage(img, 0, 0, targetW, targetH)
-      try {
-        resolve(canvas.toDataURL('image/jpeg', quality))
-      } catch {
-        resolve(rawDataUrl)
-      }
+      resolve(output)
     }
     img.onerror = () => resolve(rawDataUrl)
     img.src = rawDataUrl
+  })
+}
+
+export async function compressDataUrlForSync(dataUrl: string, maxChars: number): Promise<string | null> {
+  if (!dataUrl.startsWith('data:image/')) return dataUrl
+  if (dataUrl.length <= maxChars) return dataUrl
+  return new Promise<string | null>((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      let dim = 480
+      let q = 0.65
+      let best: string | null = null
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const candidate = renderResizedJpeg(img, dim, q)
+        if (!candidate) break
+        best = candidate
+        if (candidate.length <= maxChars) {
+          resolve(candidate)
+          return
+        }
+        q = Math.max(0.35, Number((q - 0.1).toFixed(2)))
+        dim = Math.max(240, Math.round(dim * 0.8))
+      }
+      resolve(best && best.length <= maxChars ? best : null)
+    }
+    img.onerror = () => resolve(null)
+    img.src = dataUrl
   })
 }
 

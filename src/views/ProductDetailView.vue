@@ -5,7 +5,7 @@ import AppIcon from '../components/AppIcon.vue'
 import CatalogFeedback from '../components/CatalogFeedback.vue'
 import QuantityStepper from '../components/QuantityStepper.vue'
 import { useMarketplace } from '../composables/useMarketplace'
-import { IMAGE_FALLBACK, initialsOf, money, onImageError } from '../data/constants'
+import { IMAGE_FALLBACK, initialsOf, money, onImageError, productImagesOf } from '../data/constants'
 import { catalogStatus, loadCatalog } from '../composables/apiState'
 
 const props = defineProps<{ id: number }>()
@@ -25,17 +25,66 @@ const INITIAL_REVIEWS = 3
 const qty = ref(1)
 const selectedStar = ref<number | null>(null)
 const visibleReviewCount = ref(INITIAL_REVIEWS)
+const activeImageIndex = ref(0)
+let touchStartX = 0
 
 watch(() => props.id, () => {
   qty.value = 1
   selectedStar.value = null
   visibleReviewCount.value = INITIAL_REVIEWS
+  activeImageIndex.value = 0
 })
 watch(selectedStar, () => {
   visibleReviewCount.value = INITIAL_REVIEWS
 })
 
 const product = computed(() => found.value!)
+const galleryImages = computed(() => {
+  const imgs = productImagesOf(found.value)
+  return imgs.length ? imgs : [IMAGE_FALLBACK]
+})
+watch(
+  () => galleryImages.value.length,
+  (len) => {
+    if (activeImageIndex.value >= len) activeImageIndex.value = 0
+  },
+)
+const activeImage = computed(() => galleryImages.value[activeImageIndex.value] ?? IMAGE_FALLBACK)
+
+function prevImage() {
+  const len = galleryImages.value.length
+  if (len <= 1) return
+  activeImageIndex.value = (activeImageIndex.value - 1 + len) % len
+}
+
+function nextImage() {
+  const len = galleryImages.value.length
+  if (len <= 1) return
+  activeImageIndex.value = (activeImageIndex.value + 1) % len
+}
+
+function onGalleryKeydown(event: KeyboardEvent) {
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    prevImage()
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    nextImage()
+  }
+}
+
+function onGalleryTouchStart(event: TouchEvent) {
+  touchStartX = event.touches[0]?.clientX ?? 0
+}
+
+function onGalleryTouchEnd(event: TouchEvent) {
+  if (galleryImages.value.length <= 1) return
+  const endX = event.changedTouches[0]?.clientX ?? touchStartX
+  const delta = endX - touchStartX
+  if (Math.abs(delta) < 36) return
+  if (delta < 0) nextImage()
+  else prevImage()
+}
 
 const inCart = computed(() => store.cart.value.find((i) => i.product.id === product.value.id)?.qty ?? 0)
 const soldOut = computed(() => product.value.stock < 1)
@@ -124,18 +173,52 @@ function report() {
       </div>
 
       <div v-else class="detail-grid">
-        <div class="detail-media">
-          <img :src="product.image || IMAGE_FALLBACK" :alt="product.name" @error="onImageError" />
-          <button
-            type="button"
-            class="save-btn"
-            :class="{ saved }"
-            :aria-pressed="saved"
-            :aria-label="saved ? 'Remove from saved finds' : 'Save this find'"
-            @click="store.toggleSaved(product.id)"
+        <div class="detail-gallery">
+          <div
+            class="detail-media"
+            :tabindex="galleryImages.length > 1 ? 0 : undefined"
+            :aria-label="galleryImages.length > 1 ? `Product photos (${activeImageIndex + 1} of ${galleryImages.length})` : product.name"
+            @keydown="onGalleryKeydown"
+            @touchstart.passive="onGalleryTouchStart"
+            @touchend.passive="onGalleryTouchEnd"
           >
-            <AppIcon name="heart" :size="17" />
-          </button>
+            <img :src="activeImage" :alt="`${product.name} — photo ${activeImageIndex + 1}`" @error="onImageError" />
+            <button
+              type="button"
+              class="save-btn"
+              :class="{ saved }"
+              :aria-pressed="saved"
+              :aria-label="saved ? 'Remove from saved finds' : 'Save this find'"
+              @click="store.toggleSaved(product.id)"
+            >
+              <AppIcon name="heart" :size="17" />
+            </button>
+            <template v-if="galleryImages.length > 1">
+              <button type="button" class="gallery-nav prev" aria-label="Previous photo" @click="prevImage">
+                <AppIcon name="chevron-left" :size="18" />
+              </button>
+              <button type="button" class="gallery-nav next" aria-label="Next photo" @click="nextImage">
+                <AppIcon name="chevron-right" :size="18" />
+              </button>
+              <span class="gallery-counter" aria-live="polite">{{ activeImageIndex + 1 }} / {{ galleryImages.length }}</span>
+            </template>
+          </div>
+
+          <div v-if="galleryImages.length > 1" class="detail-thumbs" role="tablist" aria-label="Product photo thumbnails">
+            <button
+              v-for="(src, idx) in galleryImages"
+              :key="`thumb-${idx}-${src.slice(0, 32)}`"
+              type="button"
+              role="tab"
+              class="detail-thumb"
+              :class="{ active: idx === activeImageIndex }"
+              :aria-selected="idx === activeImageIndex"
+              :aria-label="`View photo ${idx + 1} of ${galleryImages.length}`"
+              @click="activeImageIndex = idx"
+            >
+              <img :src="src || IMAGE_FALLBACK" :alt="`${product.name} thumbnail ${idx + 1}`" @error="onImageError" />
+            </button>
+          </div>
         </div>
 
         <div class="detail-info">

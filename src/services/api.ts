@@ -14,7 +14,69 @@ import type {
   VendorApplication,
 } from '../types'
 
-import { STUDENT_ID_PATTERN, formatStudentId } from '../data/constants'
+import {
+  STUDENT_ID_PATTERN,
+  compressDataUrlForSync,
+  formatStudentId,
+  normalizeProductImages,
+} from '../data/constants'
+
+const PRODUCT_IMAGES_TAG_RE = /\s*\[cc-images:(\[[\s\S]*?\])\]\s*$/
+const MAX_EMBED_IMAGES_CHARS = 58_000
+
+function decodeProductDescription(raw: string): { description: string; images: string[] } {
+  const match = raw.match(PRODUCT_IMAGES_TAG_RE)
+  if (!match) return { description: raw, images: [] }
+  const description = raw.slice(0, match.index).trim()
+  try {
+    const parsed = JSON.parse(match[1]!) as unknown
+    const images = Array.isArray(parsed)
+      ? parsed.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((u) => u.trim())
+      : []
+    return { description, images }
+  } catch {
+    return { description: raw, images: [] }
+  }
+}
+
+async function buildSyncableImages(images: string[]): Promise<string[]> {
+  if (!images.length) return []
+  const urls = images.filter((u) => /^https?:\/\//i.test(u))
+  const dataUrls = images.filter((u) => u.startsWith('data:image/'))
+  const selected: string[] = []
+  let budget = MAX_EMBED_IMAGES_CHARS
+
+  // Always reserve space for compact http(s) URLs first.
+  const urlBudget = urls.reduce((sum, u) => sum + u.length + 4, 0)
+  const dataBudget = Math.max(0, budget - urlBudget)
+  const perDataBudget = dataUrls.length ? Math.max(10_000, Math.floor(dataBudget / dataUrls.length)) : 0
+
+  for (const img of images) {
+    if (/^https?:\/\//i.test(img)) {
+      if (img.length + 4 <= budget) {
+        selected.push(img)
+        budget -= img.length + 4
+      }
+      continue
+    }
+    if (img.startsWith('data:image/') && budget > 8_000) {
+      const target = Math.min(perDataBudget, budget - 4)
+      const compact = await compressDataUrlForSync(img, target)
+      if (compact && compact.length + 4 <= budget) {
+        selected.push(compact)
+        budget -= compact.length + 4
+      }
+    }
+  }
+  return selected
+}
+
+function encodeProductDescription(description: string, images: string[]): string {
+  const base = description.trim()
+  if (!images.length) return base
+  const tag = `[cc-images:${JSON.stringify(images)}]`
+  return base ? `${base}\n\n${tag}` : tag
+}
 
 const baseUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
 export const apiEnabled = baseUrl !== ''
@@ -145,6 +207,15 @@ function productFromApi(value: unknown): Product | null {
   const storeId = number(item?.storeId ?? storeObj?.id)
   const storeOwnerId = number(storeObj?.ownerId ?? storeObj?.userId)
   const categoryId = number(item?.categoryId ?? catObj?.id)
+  const { description, images: embeddedImages } = decodeProductDescription(string(item?.description))
+  const rawImageArray = [
+    ...(Array.isArray(item?.images) ? item.images : []),
+    ...(Array.isArray(item?.imageUrls) ? item.imageUrls : []),
+  ]
+    .map((entry) => (typeof entry === 'string' ? entry : string(record(entry)?.url ?? record(entry)?.imageUrl)))
+    .filter(Boolean)
+  const directImage = string(item?.imageUrl) || string(item?.image)
+  const images = normalizeProductImages([...rawImageArray, ...embeddedImages], directImage)
   return {
     id,
     name,
@@ -155,9 +226,10 @@ function productFromApi(value: unknown): Product | null {
     store: string(storeObj?.name) || string(item?.store) || 'Campus seller',
     storeId: Number.isSafeInteger(storeId) ? storeId : undefined,
     storeOwnerId: Number.isSafeInteger(storeOwnerId) ? storeOwnerId : undefined,
-    description: string(item?.description),
+    description,
     condition: string(item?.condition),
-    image: string(item?.imageUrl) || string(item?.image),
+    image: images[0] ?? '',
+    images: images.length ? images : undefined,
     rating: string(item?.rating) || (typeof item?.rating === 'number' ? String(item.rating) : ''),
   }
 }
@@ -648,11 +720,52 @@ export const api = {
   },
   async createProduct(
     token: string,
-    input: { name: string; description: string; price: number; stock: number; categoryId: number },
+    input: { name: string; description: string; price: number; stock: number; categoryId: number; images?: string[] },
   ): Promise<Product | null> {
-    const payload = await request('/products', { method: 'POST', token, body: input })
-    const item = record(payload)?.product ?? payload
-    return productFromApi(item)
+    const cleanImages = normalizeProductImages(input.images)
+    const baseBody = {
+      name: input.name,
+      price: input.price,
+      stock: input.stock,
+      categoryId: input.categoryId,
+    }
+    const postWithDescription = async (desc: string): Promise<Product | null> => {
+      const payload = await request('/products', {
+        method: 'POST',
+        token,
+        body: { ...baseBody, description: desc },
+      })
+      const item = record(payload)?.product ?? payload
+      return productFromApi(item)
+    }
+
+    if (!cleanImages.length) {
+      return postWithDescription(input.description)
+    }
+
+    const syncImages = await buildSyncableImages(cleanImages)
+    if (syncImages.length) {
+      try {
+        return await postWithDescription(encodeProductDescription(input.description, syncImages))
+      } catch (error) {
+        if (!(error instanceof ApiError) || (error.status !== 413 && error.status !== 400 && error.status !== 500)) {
+          throw error
+        }
+      }
+    }
+
+    const httpOnly = cleanImages.filter((u) => /^https?:\/\//i.test(u))
+    if (httpOnly.length && httpOnly.length !== syncImages.length) {
+      try {
+        return await postWithDescription(encodeProductDescription(input.description, httpOnly))
+      } catch (error) {
+        if (!(error instanceof ApiError) || (error.status !== 413 && error.status !== 400 && error.status !== 500)) {
+          throw error
+        }
+      }
+    }
+
+    return postWithDescription(input.description)
   },
   async deleteProduct(token: string, id: number): Promise<void> {
     await request(`/products/${id}`, { method: 'DELETE', token, ignoreSuccessBody: true })

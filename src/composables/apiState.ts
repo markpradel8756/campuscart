@@ -3,6 +3,7 @@ import { api, ApiError, apiEnabled } from '../services/api'
 import type { ApiCategory, ApiPayout, ApiProfile, ApiStore } from '../services/api'
 import type { Account, AppNotification, GCashPaymentDetails, Order, OrderStatus, Product, ProductReport, Review, SellerStatus, VendorApplication } from '../types'
 import { isCollege, type College } from '../data/colleges'
+import { normalizeProductImages } from '../data/constants'
 
 export const apiProducts = shallowRef<Product[]>([])
 export const apiCategories = shallowRef<ApiCategory[]>([])
@@ -113,7 +114,7 @@ export function saveOrderOverride(orderId: string, patch: OrderOverride) {
   }
 }
 
-function enrichOrderItems(order: Order, imageMap: Record<string, string>): Order {
+function enrichOrderItems(order: Order, imageMap: Record<string, string[]>): Order {
   if (!order.items.length) return order
   const productsById = new Map(apiProducts.value.map((p) => [p.id, p]))
   const productsByName = new Map(apiProducts.value.map((p) => [p.name.trim().toLowerCase(), p]))
@@ -126,8 +127,8 @@ function enrichOrderItems(order: Order, imageMap: Record<string, string>): Order
       (prod.id > 0 ? productsById.get(prod.id) : undefined) ??
       productsByName.get(prod.name.trim().toLowerCase())
     const resolvedId = prod.id > 0 ? prod.id : matched?.id ?? 0
-    const cachedImage = resolvedId > 0 ? imageMap[String(resolvedId)] : ''
-    const resolvedImage = prod.image || matched?.image || cachedImage || ''
+    const cachedImages = resolvedId > 0 ? imageMap[String(resolvedId)] : undefined
+    const resolvedImage = prod.image || matched?.image || cachedImages?.[0] || ''
     const needsStore = !prod.store || prod.store === 'Campus seller'
     const resolvedStore =
       (needsStore
@@ -405,15 +406,20 @@ export function getRejectedApplicationForEmail(email: string, activeAppId?: numb
   return record
 }
 
-function readProductImages(): Record<string, string> {
+function readProductImages(): Record<string, string[]> {
   try {
     const raw = localStorage.getItem(productImagesKey)
     if (!raw) return {}
     const parsed = JSON.parse(raw) as Record<string, unknown>
-    const out: Record<string, string> = {}
+    const out: Record<string, string[]> = {}
     if (parsed && typeof parsed === 'object') {
       for (const [k, v] of Object.entries(parsed)) {
-        if (typeof v === 'string') out[k] = v
+        if (typeof v === 'string' && v.trim()) {
+          out[k] = [v.trim()]
+        } else if (Array.isArray(v)) {
+          const list = v.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((u) => u.trim())
+          out[k] = normalizeProductImages(list)
+        }
       }
     }
     return out
@@ -422,24 +428,58 @@ function readProductImages(): Record<string, string> {
   }
 }
 
-export function saveProductImage(productId: number, imageUrl: string) {
-  if (!Number.isSafeInteger(productId) || productId <= 0) return
+function writeProductImagesMap(map: Record<string, string[]>, priorityKey?: string) {
   try {
-    const map = readProductImages()
-    const clean = imageUrl.trim()
-    if (clean) map[String(productId)] = clean
-    else delete map[String(productId)]
     localStorage.setItem(productImagesKey, JSON.stringify(map))
+    return
   } catch {
-    // Ignore storage errors.
+    // Storage quota reached — prune oldest non-priority entries and retry.
   }
+  const keys = Object.keys(map).filter((k) => k !== priorityKey)
+  for (const k of keys) {
+    delete map[k]
+    try {
+      localStorage.setItem(productImagesKey, JSON.stringify(map))
+      return
+    } catch {
+      // Keep pruning until it fits.
+    }
+  }
+}
+
+export function saveProductImages(productId: number, images: string[]) {
+  if (!Number.isSafeInteger(productId) || productId <= 0) return
+  const map = readProductImages()
+  const clean = normalizeProductImages(images)
+  const key = String(productId)
+  map[key] = clean
+  writeProductImagesMap(map, key)
+}
+
+export function saveProductImage(productId: number, imageUrl: string) {
+  saveProductImages(productId, imageUrl.trim() ? [imageUrl.trim()] : [])
 }
 
 export function mergeProductImages(products: Product[]): Product[] {
   const map = readProductImages()
   return products.map((p) => {
-    const cached = map[String(p.id)]
-    return cached && !p.image ? { ...p, image: cached } : p
+    const key = String(p.id)
+    const apiImages = normalizeProductImages(p.images, p.image)
+    if (key in map) {
+      const cached = map[key]!
+      const resolved = cached.length ? cached : []
+      return {
+        ...p,
+        image: resolved[0] ?? '',
+        images: resolved.length ? resolved : undefined,
+      }
+    }
+    if (!apiImages.length) return p
+    return {
+      ...p,
+      image: apiImages[0] ?? '',
+      images: apiImages,
+    }
   })
 }
 

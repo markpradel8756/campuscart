@@ -34,6 +34,7 @@ export interface Product {
   storeId?: number
   storeOwnerId?: number
   image: string
+  images?: string[]
   stock: number
   rating: string
   description?: string

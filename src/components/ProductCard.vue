@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Product } from '../types'
-import { IMAGE_FALLBACK, money, onImageError } from '../data/constants'
+import { IMAGE_FALLBACK, money, onImageError, productImagesOf } from '../data/constants'
 import AppIcon from './AppIcon.vue'
 
-defineProps<{ product: Product; saved: boolean; readOnly?: boolean }>()
+const props = defineProps<{ product: Product; saved: boolean; readOnly?: boolean }>()
 const emit = defineEmits<{ open: [product: Product]; toggleSave: [id: number] }>()
+
+const images = computed(() => productImagesOf(props.product))
+const coverImage = computed(() => images.value[0] || IMAGE_FALLBACK)
 </script>
 
 <template>
@@ -22,8 +26,11 @@ const emit = defineEmits<{ open: [product: Product]; toggleSave: [id: number] }>
     </button>
     <button type="button" class="product-card-open" :aria-label="`View ${product.name}, ${money(product.price)}`" @click="emit('open', product)">
       <div class="product-media">
-        <img :src="product.image || IMAGE_FALLBACK" :alt="product.name" loading="lazy" @error="onImageError" />
+        <img :src="coverImage" :alt="product.name" loading="lazy" @error="onImageError" />
         <span v-if="product.condition" class="badge">{{ product.condition }}</span>
+        <span v-if="images.length > 1" class="photo-count-badge" :aria-label="`${images.length} photos`">
+          <AppIcon name="image" :size="11" /> {{ images.length }}
+        </span>
       </div>
       <div class="product-body">
         <span class="product-cat">{{ product.category }}</span>

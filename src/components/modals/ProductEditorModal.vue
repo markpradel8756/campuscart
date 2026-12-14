@@ -3,7 +3,16 @@ import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from '../BaseModal.vue'
 import AppIcon from '../AppIcon.vue'
 import { useMarketplace } from '../../composables/useMarketplace'
-import { CATEGORIES, CONDITIONS, IMAGE_FALLBACK, onImageError, readImageFile } from '../../data/constants'
+import {
+  CATEGORIES,
+  CONDITIONS,
+  IMAGE_FALLBACK,
+  MAX_PRODUCT_IMAGES,
+  isValidImageUrl,
+  onImageError,
+  productImagesOf,
+  readImageFile,
+} from '../../data/constants'
 
 const store = useMarketplace()
 const { modal, apiCategories } = store
@@ -23,27 +32,46 @@ const form = reactive({
   stock: 1 as number | string,
   category: '',
   condition: 'Like new',
-  image: '',
+  images: [] as string[],
 })
+const urlInput = ref('')
 const errors = ref<Record<string, string>>({})
-const selectedFileName = ref('')
 const uploadingImage = ref(false)
 const saving = ref(false)
 
-const previewSrc = computed(() => form.image.trim() || IMAGE_FALLBACK)
+const remainingSlots = computed(() => Math.max(0, MAX_PRODUCT_IMAGES - form.images.length))
 
 watch(open, (o) => {
   if (!o) return
   if (store.apiEnabled && !apiCategories.value.length) void store.loadCatalog(true)
   errors.value = {}
-  selectedFileName.value = ''
+  urlInput.value = ''
   uploadingImage.value = false
   saving.value = false
   const p = modal.product
   const defaultCat = categoryOptions.value[0]?.name ?? 'Books'
-  Object.assign(form, p
-    ? { name: p.name, description: p.description ?? '', price: p.price, stock: p.stock, category: p.category || defaultCat, condition: p.condition || 'Like new', image: p.image }
-    : { name: '', description: '', price: '', stock: 1, category: defaultCat, condition: 'Like new', image: '' })
+  Object.assign(
+    form,
+    p
+      ? {
+          name: p.name,
+          description: p.description ?? '',
+          price: p.price,
+          stock: p.stock,
+          category: p.category || defaultCat,
+          condition: p.condition || 'Like new',
+          images: productImagesOf(p),
+        }
+      : {
+          name: '',
+          description: '',
+          price: '',
+          stock: 1,
+          category: defaultCat,
+          condition: 'Like new',
+          images: [],
+        },
+  )
 })
 
 watch(categoryOptions, (opts) => {
@@ -53,27 +81,93 @@ watch(categoryOptions, (opts) => {
   }
 })
 
+function clearImageError() {
+  if (errors.value.image) {
+    const next = { ...errors.value }
+    delete next.image
+    errors.value = next
+  }
+}
+
 async function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = input.files ? Array.from(input.files) : []
   input.value = ''
-  if (!file) return
-  delete errors.value.image
+  if (!files.length) return
+  clearImageError()
+
+  if (remainingSlots.value <= 0) {
+    errors.value = { ...errors.value, image: `You can add up to ${MAX_PRODUCT_IMAGES} photos per listing.` }
+    return
+  }
+
+  const batch = files.slice(0, remainingSlots.value)
+  const skipped = files.length - batch.length
   uploadingImage.value = true
+  const failedMessages: string[] = []
   try {
-    form.image = await readImageFile(file, 800, 0.82)
-    selectedFileName.value = file.name
-  } catch (error) {
-    errors.value.image = error instanceof Error ? error.message : 'Could not load the selected photo.'
+    for (const file of batch) {
+      try {
+        const dataUrl = await readImageFile(file, 720, 0.78, 95_000)
+        if (!form.images.includes(dataUrl) && form.images.length < MAX_PRODUCT_IMAGES) {
+          form.images.push(dataUrl)
+        }
+      } catch (error) {
+        failedMessages.push(error instanceof Error ? error.message : `Could not load ${file.name}.`)
+      }
+    }
+    if (failedMessages.length) {
+      errors.value = { ...errors.value, image: failedMessages[0]! }
+    } else if (skipped > 0) {
+      errors.value = {
+        ...errors.value,
+        image: `Maximum of ${MAX_PRODUCT_IMAGES} photos reached (${skipped} extra file${skipped === 1 ? '' : 's'} skipped).`,
+      }
+    }
   } finally {
     uploadingImage.value = false
   }
 }
 
-function clearImage() {
-  form.image = ''
-  selectedFileName.value = ''
-  delete errors.value.image
+function addImageUrl() {
+  clearImageError()
+  const raw = urlInput.value.trim()
+  if (!raw) {
+    errors.value = { ...errors.value, image: 'Paste an image URL (starting with http:// or https://) first.' }
+    return
+  }
+  if (remainingSlots.value <= 0) {
+    errors.value = { ...errors.value, image: `You can add up to ${MAX_PRODUCT_IMAGES} photos per listing.` }
+    return
+  }
+  if (!isValidImageUrl(raw)) {
+    errors.value = { ...errors.value, image: 'Enter a valid image URL starting with http:// or https://.' }
+    return
+  }
+  if (form.images.includes(raw)) {
+    errors.value = { ...errors.value, image: 'That photo URL is already added.' }
+    return
+  }
+  form.images.push(raw)
+  urlInput.value = ''
+}
+
+function setAsCover(index: number) {
+  if (index <= 0 || index >= form.images.length) return
+  const [picked] = form.images.splice(index, 1)
+  if (picked) form.images.unshift(picked)
+}
+
+function removePhoto(index: number) {
+  if (index < 0 || index >= form.images.length) return
+  form.images.splice(index, 1)
+  clearImageError()
+}
+
+function clearAllPhotos() {
+  form.images.splice(0)
+  urlInput.value = ''
+  clearImageError()
 }
 
 async function save() {
@@ -84,11 +178,24 @@ async function save() {
   if (!form.name.trim()) e.name = 'Product name is required.'
   if (form.price === '' || !Number.isFinite(price) || price < 1) e.price = 'Price must be at least ₱1.'
   if (form.stock === '' || !Number.isInteger(stock) || stock < 0) e.stock = 'Stock must be 0 or more.'
+
+  // If the seller typed a valid URL and hit Save without clicking "Add URL", include it automatically.
+  const pendingUrl = urlInput.value.trim()
+  if (pendingUrl) {
+    if (!isValidImageUrl(pendingUrl)) {
+      e.image = 'Enter a valid image URL starting with http:// or https://.'
+    } else if (!form.images.includes(pendingUrl) && form.images.length < MAX_PRODUCT_IMAGES) {
+      form.images.push(pendingUrl)
+      urlInput.value = ''
+    }
+  }
+
   errors.value = e
   if (Object.keys(e).length) return
   const catObj = categoryOptions.value.find((c) => c.name === form.category)
   saving.value = true
   try {
+    const cleanImages = [...form.images]
     const ok = await store.saveProduct(
       {
         name: form.name.trim(),
@@ -98,7 +205,8 @@ async function save() {
         category: form.category,
         categoryId: catObj?.id,
         condition: form.condition,
-        image: form.image.trim(),
+        image: cleanImages[0] ?? '',
+        images: cleanImages.length ? cleanImages : undefined,
       },
       editing.value,
     )
@@ -149,29 +257,99 @@ async function save() {
           </select>
         </label>
         <div class="field span-2">
-          <span class="field-label">Product photo (optional)</span>
-          <div class="image-preview-box">
-            <img :src="previewSrc" alt="Product thumbnail preview" @error="onImageError" />
-            <div class="image-preview-meta">
-              <strong>{{ selectedFileName || (form.image ? 'Photo selected' : 'No photo selected') }}</strong>
-              <small>{{ form.image ? 'Preview of your listing photo.' : 'Upload a photo from your phone or computer (JPG, PNG, WebP).' }}</small>
-              <div class="image-upload-actions">
-                <label class="file-upload-btn btn btn-secondary btn-sm">
-                  <AppIcon name="image" :size="14" />
-                  <span>{{ uploadingImage ? 'Processing…' : form.image ? 'Change photo' : 'Choose from device' }}</span>
-                  <input type="file" accept="image/*" aria-label="Upload product photo from device" :disabled="uploadingImage" @change="onFileChange" />
-                </label>
-                <button v-if="form.image" type="button" class="btn btn-danger btn-sm" :disabled="uploadingImage" @click="clearImage">Remove</button>
+          <div class="photo-field-head">
+            <span class="field-label">Product photos (optional)</span>
+            <span class="photo-counter">{{ form.images.length }} / {{ MAX_PRODUCT_IMAGES }}</span>
+          </div>
+          <div class="photo-uploader">
+            <div class="photo-upload-controls">
+              <label
+                class="file-upload-btn btn btn-secondary btn-sm"
+                :class="{ disabled: uploadingImage || remainingSlots === 0 }"
+              >
+                <AppIcon name="image" :size="14" />
+                <span>{{ uploadingImage ? 'Compressing photos…' : 'Upload from device' }}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  aria-label="Upload product photos from device"
+                  :disabled="uploadingImage || remainingSlots === 0"
+                  @change="onFileChange"
+                />
+              </label>
+              <button
+                v-if="form.images.length"
+                type="button"
+                class="btn btn-danger btn-sm"
+                :disabled="uploadingImage"
+                @click="clearAllPhotos"
+              >
+                Remove all
+              </button>
+            </div>
+
+            <div class="photo-url-row">
+              <input
+                v-model="urlInput"
+                class="input"
+                type="url"
+                inputmode="url"
+                placeholder="Or paste an image URL (https://...)"
+                aria-label="Paste product image URL"
+                :disabled="uploadingImage || remainingSlots === 0"
+                @input="clearImageError"
+                @keydown.enter.prevent="addImageUrl"
+              />
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                :disabled="uploadingImage || remainingSlots === 0"
+                @click="addImageUrl"
+              >
+                <AppIcon name="plus" :size="14" /> Add URL
+              </button>
+            </div>
+
+            <small class="photo-hint">
+              Add up to {{ MAX_PRODUCT_IMAGES }} photos from your phone/PC or via image URLs. Phone photos are automatically resized for fast loading.
+            </small>
+
+            <div v-if="form.images.length" class="photo-grid">
+              <div v-for="(src, idx) in form.images" :key="`${idx}-${src.slice(0, 48)}`" class="photo-tile">
+                <img :src="src || IMAGE_FALLBACK" :alt="`Product photo ${idx + 1}`" @error="onImageError" />
+                <span v-if="idx === 0" class="photo-cover-badge">Cover</span>
+                <div class="photo-tile-actions">
+                  <button
+                    v-if="idx > 0"
+                    type="button"
+                    class="photo-tile-btn"
+                    title="Set as cover photo"
+                    aria-label="Set as cover photo"
+                    @click="setAsCover(idx)"
+                  >
+                    <AppIcon name="star" :size="12" />
+                  </button>
+                  <button
+                    type="button"
+                    class="photo-tile-btn danger"
+                    title="Remove photo"
+                    aria-label="Remove photo"
+                    @click="removePhoto(idx)"
+                  >
+                    <AppIcon name="x" :size="12" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-          <span v-if="errors.image" class="field-error">{{ errors.image }}</span>
+          <span v-if="errors.image" class="field-error" role="alert">{{ errors.image }}</span>
         </div>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" :disabled="saving" @click="store.closeModal()">Cancel</button>
         <button type="submit" class="btn btn-primary" :disabled="uploadingImage || saving">
-          {{ uploadingImage ? 'Processing photo…' : saving ? 'Publishing…' : 'Save & publish' }}
+          {{ uploadingImage ? 'Compressing photos…' : saving ? 'Publishing…' : 'Save & publish' }}
         </button>
       </div>
     </form>

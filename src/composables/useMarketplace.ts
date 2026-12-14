@@ -20,7 +20,7 @@ import type {
   UserRole,
   VendorApplication,
 } from '../types'
-import { CAMPUSES, DEPARTMENTS, createUserData } from '../data/constants'
+import { CAMPUSES, DEPARTMENTS, createUserData, normalizeProductImages } from '../data/constants'
 import { STORAGE_KEY, loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
 import { api, ApiError, apiEnabled } from '../services/api'
@@ -68,7 +68,7 @@ import {
   saveApiProfileCache,
   saveOrderOverride,
   savePendingStoreName,
-  saveProductImage,
+  saveProductImages,
   setApiSession,
 } from './apiState'
 
@@ -1505,16 +1505,22 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
 }
 
 async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editing: Product | null): Promise<boolean> {
-  const cleanData = { ...data, image: data.image.trim() }
+  const normalizedImages = normalizeProductImages(data.images, data.image)
+  const cleanData = {
+    ...data,
+    image: normalizedImages[0] ?? '',
+    images: normalizedImages.length ? normalizedImages : undefined,
+  }
   if (editing) {
     Object.assign(editing, cleanData)
-    saveProductImage(editing.id, cleanData.image)
+    saveProductImages(editing.id, normalizedImages)
     if (apiProducts.value.some((p) => p.id === editing.id)) {
       apiProducts.value = apiProducts.value.map((p) => (p.id === editing.id ? { ...p, ...cleanData } : p))
     }
     if (apiMyProducts.value.some((p) => p.id === editing.id)) {
       apiMyProducts.value = apiMyProducts.value.map((p) => (p.id === editing.id ? { ...p, ...cleanData } : p))
     }
+    flushSave()
     showToast('Your listing has been updated.')
     return true
   }
@@ -1536,6 +1542,7 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
       price: cleanData.price,
       stock: cleanData.stock,
       categoryId: catId,
+      images: normalizedImages,
     }
     const publishCreated = (created: Product | null) => {
       if (created) {
@@ -1547,14 +1554,18 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
           created.category && created.category !== 'Uncategorized'
             ? created.category
             : matchedCat?.name || cleanData.category
+        const finalImages = normalizedImages.length
+          ? normalizedImages
+          : normalizeProductImages(created.images, created.image)
         const withImage: Product = {
           ...created,
           store: resolvedStore,
           category: resolvedCategory,
           condition: created.condition || cleanData.condition,
-          image: cleanData.image || created.image,
+          image: finalImages[0] ?? '',
+          images: finalImages.length ? finalImages : undefined,
         }
-        saveProductImage(withImage.id, withImage.image)
+        saveProductImages(withImage.id, finalImages)
         apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
         apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
       }
@@ -1596,8 +1607,9 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
   }
 
   const newId = nextId(products.value.map((p) => p.id))
-  saveProductImage(newId, cleanData.image)
+  saveProductImages(newId, normalizedImages)
   db.products.unshift({ ...cleanData, id: newId, store: storeName.value, rating: '' })
+  flushSave()
   showToast('Your listing is now live on CampusCart.')
   return true
 }

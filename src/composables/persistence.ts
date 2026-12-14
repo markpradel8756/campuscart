@@ -63,21 +63,36 @@ function list<T>(v: unknown, parse: (x: unknown) => T | null): T[] | null {
   return v.map(parse).filter((x): x is T => x !== null)
 }
 
-const parseProduct = (v: unknown): Product | null =>
-  isObj(v) && isNum(v.id) && isStr(v.name) && isNum(v.price) && isStr(v.category) && isStr(v.condition) && isStr(v.store) && isStr(v.image) && isNum(v.stock)
-    ? {
-        id: v.id,
-        name: v.name,
-        price: v.price,
-        category: v.category,
-        condition: v.condition,
-        store: v.store,
-        image: v.image,
-        stock: Math.max(0, Math.floor(v.stock)),
-        rating: str(v.rating),
-        description: isStr(v.description) ? v.description : undefined,
-      }
-    : null
+const parseProduct = (v: unknown): Product | null => {
+  if (
+    !isObj(v) ||
+    !isNum(v.id) ||
+    !isStr(v.name) ||
+    !isNum(v.price) ||
+    !isStr(v.category) ||
+    !isStr(v.condition) ||
+    !isStr(v.store) ||
+    !isStr(v.image) ||
+    !isNum(v.stock)
+  ) {
+    return null
+  }
+  const parsedImages = list(v.images, (img) => (isStr(img) && img.trim() ? img.trim() : null))
+  const images = parsedImages?.length ? parsedImages : v.image.trim() ? [v.image.trim()] : undefined
+  return {
+    id: v.id,
+    name: v.name,
+    price: v.price,
+    category: v.category,
+    condition: v.condition,
+    store: v.store,
+    image: v.image.trim() || images?.[0] || '',
+    images,
+    stock: Math.max(0, Math.floor(v.stock)),
+    rating: str(v.rating),
+    description: isStr(v.description) ? v.description : undefined,
+  }
+}
 
 const parseCartItem = (v: unknown): CartItem | null => {
   if (!isObj(v) || !isNum(v.qty)) return null
