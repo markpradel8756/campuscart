@@ -26,6 +26,8 @@ import { api, ApiError, apiEnabled } from '../services/api'
 import {
   adminDataError,
   adminDataStatus,
+  adminApplicationsError,
+  adminApplicationsStatus,
   apiApplications,
   apiCategories,
   apiMyOrders,
@@ -40,6 +42,8 @@ import {
   apiStores,
   apiUsers,
   getApiToken,
+  hasApiToken,
+  loadAdminApplications,
   loadAdminData,
   loadBuyerData,
   loadCatalog,
@@ -65,15 +69,7 @@ const accounts = computed<Account[]>(() => {
   return [...apiUsers.value, ...db.accounts.filter((a) => !emails.has(a.email.toLowerCase()))]
 })
 
-const vendors = computed<VendorApplication[]>(() => {
-  if (!apiEnabled || !apiApplications.value.length) return db.vendors
-  const apiIds = new Set(apiApplications.value.map((v) => v.id))
-  const apiEmails = new Set(apiApplications.value.map((v) => v.email.toLowerCase()).filter(Boolean))
-  const localOnly = db.vendors.filter(
-    (v) => !v.fromApi && !apiIds.has(v.id) && (!v.email || !apiEmails.has(v.email.toLowerCase())),
-  )
-  return [...apiApplications.value, ...localOnly]
-})
+const vendors = computed<VendorApplication[]>(() => apiEnabled ? apiApplications.value : db.vendors)
 
 const reports = computed<ProductReport[]>(() => {
   if (!apiEnabled || !apiReports.value.length) return db.reports
@@ -141,6 +137,10 @@ const nextId = (values: number[]) => values.reduce((m, v) => Math.max(m, v), 0) 
 const normalizeEmail = (email: string) => email.trim().toLowerCase()
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
+function belongsToApplicant(application: VendorApplication, account: Account) {
+  return application.accountId === account.id || normalizeEmail(application.email) === normalizeEmail(account.email)
+}
+
 // ── Session & roles ──────────────────────────────────────────
 function syncApiAccount(profile: typeof apiProfile.value) {
   if (!profile) return
@@ -153,8 +153,10 @@ function syncApiAccount(profile: typeof apiProfile.value) {
         ? profile.sellerStatus
         : undefined
 
-  let acc = db.accounts.find((a) => a.email.toLowerCase() === email)
-  if (acc) {
+  const existing = db.accounts.find((a) => a.email.toLowerCase() === email)
+  let acc: Account
+  if (existing) {
+    acc = existing
     if (Number.isSafeInteger(numericId)) acc.apiId = numericId
     if (profile.name && profile.name !== email) acc.name = profile.name
     if (profile.studentNumber) acc.studentNumber = profile.studentNumber
@@ -162,6 +164,8 @@ function syncApiAccount(profile: typeof apiProfile.value) {
     acc.isAdmin = profile.isAdmin === true
     if (resolvedSellerStatus) {
       acc.sellerStatus = resolvedSellerStatus
+    } else if (db.vendors.some((application) => belongsToApplicant(application, existing))) {
+      acc.sellerStatus = 'none'
     }
     if (profile.storeName) acc.storeName = profile.storeName
     if (profile.storeId) acc.storeId = profile.storeId
@@ -186,16 +190,6 @@ function syncApiAccount(profile: typeof apiProfile.value) {
     db.accounts.push(acc)
   }
 
-  // Keep local application records in sync once the server confirms approval/rejection.
-  if (acc.sellerStatus === 'approved' || acc.sellerStatus === 'rejected') {
-    const appStatus = acc.sellerStatus === 'approved' ? 'Approved' : 'Rejected'
-    for (const v of db.vendors) {
-      if (v.accountId === acc.id || (v.email && v.email.toLowerCase() === email)) {
-        v.status = appStatus
-        if (acc.sellerStatus === 'approved' && !acc.storeName && v.name) acc.storeName = v.name
-      }
-    }
-  }
   if (!db.userData[acc.id]) db.userData[acc.id] = createUserData()
 }
 if (apiEnabled) {
@@ -212,7 +206,7 @@ const currentAccount = computed<Account | null>(() => {
   const s = db.session
   return s?.kind === 'user' ? db.accounts.find((a) => a.id === s.accountId) ?? null : null
 })
-const isAdmin = computed(() => currentAccount.value?.isAdmin === true)
+const isAdmin = computed(() => (!apiEnabled || hasApiToken.value) && currentAccount.value?.isAdmin === true)
 const isSignedIn = computed(() => currentAccount.value !== null)
 const isGuest = computed(() => !isSignedIn.value)
 const isApprovedSeller = computed(() =>
@@ -299,11 +293,13 @@ const openReports = computed(() => reports.value.filter((r) => r.status !== 'Res
 const pendingOrders = computed(() => storeOrders.value.filter((o) => o.status === 'Pending').length)
 const completedOrders = computed(() => storeOrders.value.filter((o) => o.status === 'Completed').length)
 const lowStockProducts = computed(() => myProducts.value.filter((p) => p.stock <= 2))
-const myApplication = computed(() => {
-  const id = currentAccount.value?.id
-  const email = currentAccount.value?.email.toLowerCase()
-  return [...vendors.value].reverse().find((v) => (id && v.accountId === id) || (email && v.email.toLowerCase() === email)) ?? null
+const localApplication = computed(() => {
+  const account = currentAccount.value
+  if (!account) return null
+  return [...db.vendors].reverse().find((application) => belongsToApplicant(application, account)) ?? null
 })
+const myApplication = computed(() => apiEnabled ? null : localApplication.value)
+const unsubmittedApplication = computed(() => apiEnabled ? localApplication.value : null)
 
 // ── Persistence ──────────────────────────────────────────────
 let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -710,44 +706,41 @@ interface ApplicationInput {
 
 async function submitApplication(data: ApplicationInput) {
   const acc = currentAccount.value
-  if (!acc) return
+  if (!acc || isAdmin.value) throw new ApiError('Sign in with an applicant account to submit a seller application.')
 
-  const activeToken = getApiToken()
-  if (apiEnabled && activeToken) {
-    try {
-      const reason = `${data.name.trim()} (${data.type} · ${data.category} · ${data.location}): ${data.description.trim()}`
-      await api.applySeller(activeToken, reason)
-      acc.sellerStatus = 'pending'
-      acc.storeType = data.type
-      if (!acc.storeName) acc.storeName = data.name.trim()
-      notify(acc.id, `Your seller application for “${data.name.trim()}” was submitted for review.`, 'sell')
-      showToast('Application submitted for review.')
-      return
-    } catch (error) {
-      showToast(error instanceof ApiError ? error.message : 'Could not submit application to server.')
-      return
+  if (apiEnabled) {
+    const activeToken = getApiToken()
+    if (!activeToken) {
+      throw new ApiError('Sign in with an account registered on the CampusCart server to submit your application.')
     }
+    const details = `${data.type} · ${data.category} · ${data.location}`
+    const permit = data.permit.trim()
+    const reason = `${data.name.trim()} (${details}): ${data.description.trim()}${permit ? ` · Permit: ${permit}` : ''}`
+    await api.applySeller(activeToken, reason)
+    db.vendors = db.vendors.filter((application) => !belongsToApplicant(application, acc))
+  } else {
+    db.vendors.push({
+      id: nextId(vendors.value.map((v) => v.id)),
+      fromApi: false,
+      accountId: acc.id,
+      applicant: acc.name,
+      email: acc.email,
+      name: data.name.trim(),
+      type: data.type,
+      status: 'Pending',
+      permit: data.permit.trim() || 'Student seller · Not required',
+      campus: acc.campus,
+      location: data.location,
+      category: data.category,
+      description: data.description.trim(),
+    })
   }
 
-  db.vendors.push({
-    id: nextId(vendors.value.map((v) => v.id)),
-    fromApi: false,
-    accountId: acc.id,
-    applicant: acc.name,
-    email: acc.email,
-    name: data.name.trim(),
-    type: data.type,
-    status: 'Pending',
-    permit: data.permit.trim() || 'Student seller · Not required',
-    campus: acc.campus,
-    location: data.location,
-    category: data.category,
-    description: data.description.trim(),
-  })
   acc.sellerStatus = 'pending'
   acc.storeType = data.type
   notify(acc.id, `Your seller application for “${data.name.trim()}” was submitted for review.`, 'sell')
-  showToast('Application submitted for review.')
+  flushSave()
+  if (currentAccount.value === acc) showToast('Application submitted for review.')
 }
 
 function cancelApplication() {
@@ -772,16 +765,22 @@ function cancelApplication() {
 }
 
 async function decideApplication(app: VendorApplication, status: 'Approved' | 'Rejected') {
-  const activeToken = getApiToken()
-  if (apiEnabled && activeToken && app.fromApi && status === 'Approved') {
-    try {
-      await api.approveApplication(activeToken, app.id)
-      void loadAdminData(true)
-    } catch (error) {
-      showToast(error instanceof ApiError ? error.message : 'Could not approve application.')
-      void loadAdminData(true)
+  if (apiEnabled && status === 'Approved') {
+    const activeToken = getApiToken()
+    if (!isAdmin.value || !activeToken || !app.fromApi) {
+      showToast('Refresh the server applications list before approving.')
       return
     }
+    try {
+      await api.approveApplication(activeToken, app.id)
+      if (getApiToken() === activeToken) {
+        showToast(`${app.name} was approved.`)
+        await loadAdminApplications(true)
+      }
+    } catch (error) {
+      showToast(error instanceof ApiError ? error.message : 'Could not approve application.')
+    }
+    return
   }
   app.status = status
   const appEmail = app.email ? normalizeEmail(app.email) : ''
@@ -932,12 +931,13 @@ function markAllRead() {
 export function useMarketplace() {
   return {
     apiEnabled, apiCategories, apiStores, apiPayouts, adminDataStatus, adminDataError,
+    adminApplicationsStatus, adminApplicationsError, hasApiToken,
     products, cart, orders, reports, vendors, reviews, storeReviews, accounts, notifications, messages, savedIds,
     role, currentPage, selectedProduct, mobileMenuOpen, filters, modal, toast, pendingIntent, storageWorking,
-    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication,
+    currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication, unsubmittedApplication,
     hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
-    loadCatalog, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
+    loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
     finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, submitReview, openModal, closeModal, submitApplication,

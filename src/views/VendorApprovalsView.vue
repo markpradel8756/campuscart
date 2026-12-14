@@ -5,11 +5,11 @@ import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
-const { vendors, adminDataStatus, adminDataError } = store
+const { vendors, adminApplicationsStatus, adminApplicationsError } = store
 onMounted(() => {
-  void store.loadAdminData(true)
+  void store.loadAdminApplications()
 })
-const list = computed(() => [...vendors.value].reverse())
+const list = computed(() => store.apiEnabled ? vendors.value : [...vendors.value].reverse())
 </script>
 
 <template>
@@ -20,25 +20,27 @@ const list = computed(() => [...vendors.value].reverse())
         <h1>Vendor applications</h1>
         <p>Review campus businesses before they join the marketplace. Decisions update the applicant’s account right away.</p>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" :disabled="adminDataStatus === 'loading'" @click="store.loadAdminData(true)">
-        <AppIcon name="refresh" :size="14" /> {{ adminDataStatus === 'loading' ? 'Refreshing…' : 'Refresh' }}
+      <button v-if="store.apiEnabled" type="button" class="btn btn-secondary btn-sm" :disabled="adminApplicationsStatus === 'loading'" @click="store.loadAdminApplications()">
+        <AppIcon name="refresh" :size="14" /> {{ adminApplicationsStatus === 'loading' ? 'Refreshing…' : 'Refresh' }}
       </button>
     </header>
 
-    <p v-if="adminDataError" class="form-error" role="alert" style="margin-bottom: 14px">{{ adminDataError }}</p>
+    <p v-if="adminApplicationsError" class="form-error" role="alert" style="margin-bottom: 14px">
+      Could not load seller applications. {{ adminApplicationsError }}
+    </p>
 
-    <div v-if="adminDataStatus === 'loading' && !list.length" class="empty-state">
+    <div v-if="adminApplicationsStatus === 'loading' && !list.length" class="empty-state">
       <h3>Loading applications…</h3>
       <p>Fetching seller applications from the server.</p>
     </div>
 
-    <div v-else-if="!list.length" class="empty-state">
+    <div v-else-if="!list.length && adminApplicationsStatus !== 'error'" class="empty-state">
       <div class="empty-icon"><AppIcon name="store" :size="22" /></div>
       <h3>No vendor applications yet</h3>
       <p>New seller applications will appear here for review.</p>
     </div>
 
-    <div v-else class="card-list">
+    <div v-else-if="list.length" class="card-list">
       <article v-for="v in list" :key="v.id" class="vendor-card">
         <div class="vendor-top">
           <span class="vendor-logo"><AppIcon name="store" :size="20" /></span>

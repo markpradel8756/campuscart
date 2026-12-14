@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 import { CATEGORIES, PICKUP_LOCATIONS, STORE_TYPES } from '../data/constants'
+import { ApiError } from '../services/api'
 
 const store = useMarketplace()
-const { currentAccount, isGuest, isAdmin, myApplication } = store
+const { currentAccount, isGuest, isAdmin, myApplication, unsubmittedApplication, hasApiToken } = store
+const needsServerSignIn = computed(() => store.apiEnabled && !hasApiToken.value)
 
 const status = computed<'none' | 'pending' | 'approved' | 'rejected'>(() => {
   const accStatus = currentAccount.value?.sellerStatus
@@ -63,6 +65,17 @@ const form = reactive({
   agree: false,
 })
 const errors = ref<Record<string, string>>({})
+const submitError = ref('')
+
+watch(unsubmittedApplication, (draft) => {
+  if (!draft) return
+  form.name = draft.name
+  form.type = draft.type
+  form.category = categories.find((category) => category === draft.category) ?? categories[0]
+  form.location = draft.location
+  form.permit = draft.permit === 'Student seller · Not required' ? '' : draft.permit
+  form.description = draft.description
+}, { immediate: true })
 
 function startReapply() {
   form.name = myApplication.value?.name ?? ''
@@ -77,6 +90,7 @@ function cancelPendingApplication() {
 
 async function submit() {
   if (submitting.value) return
+  submitError.value = ''
   const e: Record<string, string> = {}
   if (form.name.trim().length < 3) e.name = 'Give your store a name (at least 3 characters).'
   if (form.description.trim().length < 10) e.description = 'Tell us a little about what you’ll sell (at least 10 characters).'
@@ -89,6 +103,10 @@ async function submit() {
     await store.submitApplication(form)
     reapplying.value = false
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch (error) {
+    submitError.value = error instanceof ApiError
+      ? error.message
+      : 'Could not submit the application. Please try again.'
   } finally {
     submitting.value = false
   }
@@ -134,6 +152,10 @@ const steps = computed(() => [
         <form v-else-if="showForm" class="panel panel-pad" novalidate @submit.prevent="submit">
           <h2 class="panel-title">Your store application</h2>
           <p class="muted" style="font-size: 12.5px; margin: 4px 0 18px">Applying as {{ currentAccount?.name }} · {{ currentAccount?.email }}</p>
+          <p v-if="unsubmittedApplication" class="notice">Your previous application is available below as a draft.</p>
+          <p v-if="needsServerSignIn" class="form-error" role="status">
+            Sign out and sign in with an account registered on the CampusCart server, such as a campus email account, to submit an application.
+          </p>
           <div class="form-grid">
             <label class="field span-2">
               <span>Store name</span>
@@ -174,10 +196,11 @@ const steps = computed(() => [
             </label>
             <span v-if="errors.agree" class="field-error span-2">{{ errors.agree }}</span>
           </div>
+          <p v-if="submitError" class="form-error" role="alert">{{ submitError }}</p>
           <div class="form-actions" style="margin-top: 18px">
             <button v-if="reapplying" type="button" class="btn btn-secondary" @click="reapplying = false">Cancel</button>
             <span v-else />
-            <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? 'Submitting…' : 'Submit application' }}</button>
+            <button type="submit" class="btn btn-primary" :disabled="submitting || needsServerSignIn">{{ submitting ? 'Submitting…' : 'Submit application' }}</button>
           </div>
         </form>
 
@@ -195,7 +218,7 @@ const steps = computed(() => [
                 {{ status === 'approved' ? 'Your store is open!' : status === 'pending' ? 'Your application is in review.' : 'Your application wasn’t approved.' }}
               </h2>
               <p v-if="status === 'approved'">{{ currentAccount?.storeName }} is approved. Your seller tools are unlocked, and you can still shop as usual.</p>
-              <p v-else-if="status === 'pending'">{{ myApplication?.name }} is waiting for a campus admin. You can keep shopping while you wait.</p>
+              <p v-else-if="status === 'pending'">{{ myApplication?.name || 'Your application' }} is waiting for a campus admin. You can keep shopping while you wait.</p>
               <p v-else>You can update your details and apply again.</p>
             </div>
           </div>

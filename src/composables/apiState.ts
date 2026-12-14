@@ -24,6 +24,9 @@ export const apiNotifications = shallowRef<AppNotification[]>([])
 
 export const adminDataStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 export const adminDataError = ref('')
+export const adminApplicationsStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+export const adminApplicationsError = ref('')
+let applicationsRequestId = 0
 
 export async function loadCatalog(force = false) {
   if (!apiEnabled) return
@@ -47,16 +50,39 @@ export async function loadCatalog(force = false) {
   }
 }
 
+export async function loadAdminApplications(force = false) {
+  const activeToken = getApiToken()
+  if (!apiEnabled || !activeToken || !apiProfile.value?.isAdmin) return
+  if (!force && adminApplicationsStatus.value === 'loading') return
+
+  const requestId = ++applicationsRequestId
+  adminApplicationsStatus.value = 'loading'
+  adminApplicationsError.value = ''
+  try {
+    const applications = await api.listApplications(activeToken)
+    if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
+    apiApplications.value = applications
+    adminApplicationsStatus.value = 'ready'
+  } catch (error) {
+    if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      apiApplications.value = []
+    }
+    adminApplicationsError.value = error instanceof Error ? error.message : 'Please try again.'
+    adminApplicationsStatus.value = 'error'
+  }
+}
+
 export async function loadAdminData(force = false) {
   const activeToken = getApiToken()
   if (!apiEnabled || !activeToken) return
+  void loadAdminApplications()
   if (!force && adminDataStatus.value === 'loading') return
   adminDataStatus.value = 'loading'
   adminDataError.value = ''
   try {
-    const [usersRes, appsRes, reportsRes, storesRes, productsRes] = await Promise.allSettled([
+    const [usersRes, reportsRes, storesRes, productsRes] = await Promise.allSettled([
       api.listUsers(activeToken),
-      api.listApplications(activeToken),
       api.listReports(activeToken),
       api.listStores(),
       api.listProducts(),
@@ -65,9 +91,6 @@ export async function loadAdminData(force = false) {
     const errors: string[] = []
     if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value
     else errors.push(usersRes.reason instanceof Error ? usersRes.reason.message : 'Could not load users.')
-
-    if (appsRes.status === 'fulfilled') apiApplications.value = appsRes.value
-    else errors.push(appsRes.reason instanceof Error ? appsRes.reason.message : 'Could not load seller applications.')
 
     if (reportsRes.status === 'fulfilled') apiReports.value = reportsRes.value
     else errors.push(reportsRes.reason instanceof Error ? reportsRes.reason.message : 'Could not load reports.')
@@ -412,6 +435,7 @@ export function purgeApiAccountCache(email: string) {
 }
 
 export function setApiSession(newToken: string, profile: ApiProfile | null) {
+  if (token !== newToken || !profile?.isAdmin) clearAdminApplications()
   token = newToken
   hasApiToken.value = Boolean(newToken)
   if (profile) saveApiProfileCache(profile)
@@ -419,7 +443,6 @@ export function setApiSession(newToken: string, profile: ApiProfile | null) {
   sessionStatus.value = 'ready'
   if (!profile) {
     apiUsers.value = []
-    apiApplications.value = []
     apiReports.value = []
     apiMyProducts.value = []
     apiMyOrders.value = []
@@ -445,6 +468,7 @@ export function setApiSession(newToken: string, profile: ApiProfile | null) {
 }
 
 export function setLocalApiSession(profile: ApiProfile) {
+  clearAdminApplications()
   token = ''
   hasApiToken.value = false
   saveApiProfileCache(profile)
@@ -456,6 +480,13 @@ export function setLocalApiSession(profile: ApiProfile) {
   } catch {
     // Ignore storage errors.
   }
+}
+
+function clearAdminApplications() {
+  applicationsRequestId++
+  apiApplications.value = []
+  adminApplicationsStatus.value = 'idle'
+  adminApplicationsError.value = ''
 }
 
 export function restoreApiSession(): Promise<void> | undefined {
