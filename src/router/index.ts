@@ -3,7 +3,7 @@ import type { RouteComponent, RouteLocationRaw, RouteRecordRaw } from 'vue-route
 import type { Page, RoutePage } from '../types'
 import { safeRedirect } from './paths'
 import { useMarketplace } from '../composables/useMarketplace'
-import { restoreApiSession, sessionStatus } from '../composables/apiState'
+import { refreshAccountStatus, restoreApiSession, sessionStatus } from '../composables/apiState'
 import MarketplaceView from '../views/MarketplaceView.vue'
 import ProductDetailView from '../views/ProductDetailView.vue'
 import AuthView from '../views/AuthView.vue'
@@ -119,6 +119,7 @@ router.beforeEach(async (to): Promise<RouteLocationRaw | true> => {
   if (access === 'buyer' && !store.isSignedIn.value) return toLogin
   if (access === 'seller') {
     if (!store.isSignedIn.value) return toLogin
+    if (!store.isApprovedSeller.value && store.apiEnabled) await refreshAccountStatus()
     if (!store.isApprovedSeller.value) return { path: '/sell' }
   }
   return true

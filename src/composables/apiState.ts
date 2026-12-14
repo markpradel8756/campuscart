@@ -1,7 +1,7 @@
 import { ref, shallowRef } from 'vue'
 import { api, ApiError, apiEnabled } from '../services/api'
 import type { ApiCategory, ApiPayout, ApiProfile, ApiStore } from '../services/api'
-import type { Account, AppNotification, Order, Product, ProductReport, Review, VendorApplication } from '../types'
+import type { Account, AppNotification, Order, Product, ProductReport, Review, SellerStatus, VendorApplication } from '../types'
 import { isCollege, type College } from '../data/colleges'
 
 export const apiProducts = shallowRef<Product[]>([])
@@ -103,21 +103,101 @@ export async function loadAdminData(force = false) {
   }
 }
 
+let statusRefresh: Promise<void> | undefined
+
+function hasApprovalNotification(notifications: AppNotification[]): boolean {
+  return notifications.some((n) => {
+    const t = n.text.toLowerCase()
+    const isSellerRelated = t.includes('seller') || t.includes('store') || t.includes('vendor') || t.includes('application')
+    const isApproved = t.includes('approved') && !t.includes('not approved') && !t.includes('wasn’t approved') && !t.includes("wasn't approved") && !t.includes('rejected')
+    return isSellerRelated && isApproved
+  })
+}
+
+/**
+ * Re-fetches the signed-in user's latest role, store, and seller application status from the backend DB.
+ * Uses GET /users/:id alongside GET /auth/profile so approvals take effect even if the JWT payload is stale.
+ */
+export function refreshAccountStatus(): Promise<void> {
+  const activeToken = getApiToken()
+  const current = apiProfile.value
+  if (!apiEnabled || !activeToken || !current) return Promise.resolve()
+  if (statusRefresh) return statusRefresh
+
+  const savedToken = activeToken
+  statusRefresh = (async () => {
+    const [profileRes, userRes, storesRes, notifRes] = await Promise.allSettled([
+      api.profile(savedToken),
+      /^\d+$/.test(current.id) ? api.getUser(current.id, savedToken) : Promise.resolve(null),
+      api.listStores(),
+      api.getNotifications(savedToken),
+    ])
+
+    if (token !== savedToken || !apiProfile.value) return
+
+    const freshProfile = profileRes.status === 'fulfilled' ? profileRes.value : null
+    const dbUser = userRes.status === 'fulfilled' ? userRes.value : null
+    if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
+    if (notifRes.status === 'fulfilled') apiNotifications.value = notifRes.value
+
+    const base = freshProfile ?? apiProfile.value
+    const numericId = Number(base.id)
+    const ownedStore = Number.isSafeInteger(numericId)
+      ? apiStores.value.find((s) => s.ownerId === numericId)
+      : undefined
+
+    const resolvedStoreId = ownedStore?.id ?? dbUser?.storeId ?? base.storeId
+    const resolvedStoreName = ownedStore?.name || dbUser?.storeName || base.storeName || undefined
+
+    const notifApproved = hasApprovalNotification(apiNotifications.value)
+    let resolvedSellerStatus: SellerStatus | undefined =
+      dbUser?.sellerStatus && dbUser.sellerStatus !== 'none'
+        ? dbUser.sellerStatus
+        : freshProfile?.sellerStatus && freshProfile.sellerStatus !== 'none'
+          ? freshProfile.sellerStatus
+          : base.sellerStatus
+
+    if (
+      resolvedStoreName ||
+      dbUser?.sellerStatus === 'approved' ||
+      freshProfile?.isSeller ||
+      freshProfile?.sellerStatus === 'approved' ||
+      notifApproved
+    ) {
+      resolvedSellerStatus = 'approved'
+    }
+
+    const updated: ApiProfile & { college?: College } = {
+      id: base.id,
+      email: base.email,
+      name: dbUser?.name && dbUser.name !== base.email ? dbUser.name : base.name,
+      studentNumber: dbUser?.studentNumber || base.studentNumber,
+      isAdmin: dbUser?.isAdmin === true || base.isAdmin === true,
+      isSeller: resolvedSellerStatus === 'approved',
+      sellerStatus: resolvedSellerStatus,
+      storeId: resolvedStoreId,
+      storeName: resolvedStoreName,
+      college: readApiCollege(base.email) ?? apiProfile.value.college,
+    }
+
+    saveApiProfileCache(updated)
+    apiProfile.value = updated
+  })().finally(() => {
+    statusRefresh = undefined
+  })
+
+  return statusRefresh
+}
+
 export async function loadBuyerData() {
   const activeToken = getApiToken()
   if (!apiEnabled || !activeToken) return
   const buyerId = apiProfile.value ? `api-${apiProfile.value.id}` : ''
-  const [ordersRes, notifRes, storesRes] = await Promise.allSettled([
+  const [ordersRes] = await Promise.allSettled([
     api.getMyOrders(activeToken, buyerId),
-    api.getNotifications(activeToken),
-    api.listStores(),
+    refreshAccountStatus(),
   ])
   if (ordersRes.status === 'fulfilled') apiMyOrders.value = ordersRes.value
-  if (notifRes.status === 'fulfilled') apiNotifications.value = notifRes.value
-  if (storesRes.status === 'fulfilled') {
-    apiStores.value = storesRes.value
-    syncProfileStoreFromStores()
-  }
 }
 
 export async function loadSellerData() {
@@ -135,22 +215,6 @@ export async function loadSellerData() {
   if (payoutsRes.status === 'fulfilled') apiPayouts.value = payoutsRes.value
   if (reviewsRes.status === 'fulfilled') apiStoreReviews.value = reviewsRes.value
   if (catsRes.status === 'fulfilled' && catsRes.value.length) apiCategories.value = catsRes.value
-}
-
-function syncProfileStoreFromStores() {
-  const current = apiProfile.value
-  if (!current) return
-  const numericId = Number(current.id)
-  if (!Number.isSafeInteger(numericId)) return
-  const owned = apiStores.value.find((s) => s.ownerId === numericId)
-  if (owned && (!current.isSeller || current.storeName !== owned.name || current.storeId !== owned.id)) {
-    apiProfile.value = {
-      ...current,
-      isSeller: true,
-      storeId: owned.id,
-      storeName: owned.name,
-    }
-  }
 }
 
 const tokenKey = 'campuscart-api-token'
@@ -177,6 +241,10 @@ function readApiCollege(email: string): College | undefined {
   }
 }
 
+const SELLER_STATUS_VALUES = new Set<SellerStatus>(['none', 'pending', 'approved', 'rejected'])
+const asSellerStatus = (v: unknown): SellerStatus | undefined =>
+  typeof v === 'string' && SELLER_STATUS_VALUES.has(v as SellerStatus) ? (v as SellerStatus) : undefined
+
 export function saveApiProfileCache(profile: ApiProfile) {
   try {
     localStorage.setItem(profileKey(profile.email), JSON.stringify({
@@ -186,6 +254,7 @@ export function saveApiProfileCache(profile: ApiProfile) {
       studentNumber: profile.studentNumber,
       isAdmin: profile.isAdmin === true,
       isSeller: profile.isSeller === true,
+      sellerStatus: profile.sellerStatus,
       storeName: profile.storeName,
       storeId: profile.storeId,
     }))
@@ -200,13 +269,15 @@ function readApiProfileCache(email: string): ApiProfile | null {
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<ApiProfile>
     if (!parsed || typeof parsed.email !== 'string') return null
+    const sellerStatus = asSellerStatus(parsed.sellerStatus) ?? (parsed.isSeller === true ? 'approved' : undefined)
     return {
       id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `local-${normalizeEmail(email)}`,
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : parsed.email,
       email: normalizeEmail(parsed.email),
       studentNumber: typeof parsed.studentNumber === 'string' ? parsed.studentNumber : '',
       isAdmin: parsed.isAdmin === true,
-      isSeller: parsed.isSeller === true,
+      isSeller: parsed.isSeller === true || sellerStatus === 'approved',
+      sellerStatus,
       storeName: typeof parsed.storeName === 'string' ? parsed.storeName : undefined,
       storeId: typeof parsed.storeId === 'number' ? parsed.storeId : undefined,
     }
@@ -295,13 +366,15 @@ function readLocalSession(): ApiProfile | null {
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<ApiProfile>
     if (!parsed || typeof parsed.email !== 'string') return null
+    const sellerStatus = asSellerStatus(parsed.sellerStatus) ?? (parsed.isSeller === true ? 'approved' : undefined)
     return {
       id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `local-${normalizeEmail(parsed.email)}`,
       name: typeof parsed.name === 'string' && parsed.name ? parsed.name : parsed.email,
       email: normalizeEmail(parsed.email),
       studentNumber: typeof parsed.studentNumber === 'string' ? parsed.studentNumber : '',
       isAdmin: parsed.isAdmin === true,
-      isSeller: parsed.isSeller === true,
+      isSeller: parsed.isSeller === true || sellerStatus === 'approved',
+      sellerStatus,
       storeName: typeof parsed.storeName === 'string' ? parsed.storeName : undefined,
       storeId: typeof parsed.storeId === 'number' ? parsed.storeId : undefined,
     }

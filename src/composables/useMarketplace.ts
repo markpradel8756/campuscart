@@ -45,6 +45,7 @@ import {
   loadCatalog,
   loadSellerData,
   purgeApiAccountCache,
+  refreshAccountStatus,
   setApiSession,
 } from './apiState'
 
@@ -140,6 +141,13 @@ function syncApiAccount(profile: typeof apiProfile.value) {
   if (!profile) return
   const email = normalizeEmail(profile.email)
   const numericId = Number(profile.id)
+  const resolvedSellerStatus =
+    profile.isSeller || profile.storeName || profile.sellerStatus === 'approved'
+      ? 'approved'
+      : profile.sellerStatus && profile.sellerStatus !== 'none'
+        ? profile.sellerStatus
+        : undefined
+
   let acc = db.accounts.find((a) => a.email.toLowerCase() === email)
   if (acc) {
     if (Number.isSafeInteger(numericId)) acc.apiId = numericId
@@ -147,11 +155,11 @@ function syncApiAccount(profile: typeof apiProfile.value) {
     if (profile.studentNumber) acc.studentNumber = profile.studentNumber
     if (profile.college) acc.college = profile.college
     acc.isAdmin = profile.isAdmin === true
-    if (profile.isSeller || profile.storeName) {
-      acc.sellerStatus = 'approved'
-      if (profile.storeName) acc.storeName = profile.storeName
-      if (profile.storeId) acc.storeId = profile.storeId
+    if (resolvedSellerStatus) {
+      acc.sellerStatus = resolvedSellerStatus
     }
+    if (profile.storeName) acc.storeName = profile.storeName
+    if (profile.storeId) acc.storeId = profile.storeId
   } else {
     acc = {
       id: `api-${profile.id}`,
@@ -163,7 +171,7 @@ function syncApiAccount(profile: typeof apiProfile.value) {
       department: DEPARTMENTS[0] as string,
       campus: CAMPUSES[0] as string,
       notificationsOn: true,
-      sellerStatus: profile.isSeller || profile.storeName ? 'approved' : 'none',
+      sellerStatus: resolvedSellerStatus ?? 'none',
       isAdmin: profile.isAdmin === true,
       storeId: profile.storeId,
       storeName: profile.storeName ?? '',
@@ -171,6 +179,17 @@ function syncApiAccount(profile: typeof apiProfile.value) {
       storePayments: 'Cash on pickup',
     }
     db.accounts.push(acc)
+  }
+
+  // Keep local application records in sync once the server confirms approval/rejection.
+  if (acc.sellerStatus === 'approved' || acc.sellerStatus === 'rejected') {
+    const appStatus = acc.sellerStatus === 'approved' ? 'Approved' : 'Rejected'
+    for (const v of db.vendors) {
+      if (v.accountId === acc.id || (v.email && v.email.toLowerCase() === email)) {
+        v.status = appStatus
+        if (acc.sellerStatus === 'approved' && !acc.storeName && v.name) acc.storeName = v.name
+      }
+    }
   }
   if (!db.userData[acc.id]) db.userData[acc.id] = createUserData()
 }
@@ -191,7 +210,9 @@ const currentAccount = computed<Account | null>(() => {
 const isAdmin = computed(() => currentAccount.value?.isAdmin === true)
 const isSignedIn = computed(() => currentAccount.value !== null)
 const isGuest = computed(() => !isSignedIn.value)
-const isApprovedSeller = computed(() => currentAccount.value?.sellerStatus === 'approved')
+const isApprovedSeller = computed(() =>
+  currentAccount.value?.sellerStatus === 'approved' || myApplication.value?.status === 'Approved',
+)
 const role = computed<UserRole>(() => {
   if (isAdmin.value && route.value?.meta.area === 'admin') return 'Admin'
   if (isApprovedSeller.value && route.value?.meta.area === 'seller') return 'Seller'
@@ -729,12 +750,30 @@ async function decideApplication(app: VendorApplication, status: 'Approved' | 'R
     }
   }
   app.status = status
-  const acc = app.accountId ? db.accounts.find((a) => a.id === app.accountId) : null
+  const appEmail = app.email ? normalizeEmail(app.email) : ''
+  const acc =
+    (app.accountId ? db.accounts.find((a) => a.id === app.accountId) : undefined) ??
+    (appEmail ? db.accounts.find((a) => a.email.toLowerCase() === appEmail) : undefined) ??
+    null
   if (acc) {
     acc.sellerStatus = status === 'Approved' ? 'approved' : 'rejected'
-    if (status === 'Approved') acc.storeName = app.name
+    if (status === 'Approved' && !acc.storeName) acc.storeName = app.name
     notify(acc.id, status === 'Approved' ? `Your store “${app.name}” was approved. Seller tools are unlocked!` : `Your seller application for “${app.name}” wasn’t approved this time.`, 'sell')
   }
+  for (const v of db.vendors) {
+    if (v.id === app.id || (appEmail && v.email.toLowerCase() === appEmail)) {
+      v.status = status
+    }
+  }
+  if (apiProfile.value && appEmail && normalizeEmail(apiProfile.value.email) === appEmail) {
+    apiProfile.value = {
+      ...apiProfile.value,
+      isSeller: status === 'Approved',
+      sellerStatus: status === 'Approved' ? 'approved' : 'rejected',
+      storeName: status === 'Approved' ? apiProfile.value.storeName || app.name : apiProfile.value.storeName,
+    }
+  }
+  flushSave()
   showToast(status === 'Approved' ? `${app.name} was approved.` : `${app.name}'s application was rejected.`)
 }
 
@@ -853,7 +892,7 @@ export function useMarketplace() {
     currentAccount, isSignedIn, isGuest, isAdmin, isApprovedSeller, storeName, myApplication,
     hasActiveFilters, filteredProducts, cartCount, cartSubtotal, unreadCount, pendingApplications, openReports,
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
-    loadCatalog, loadAdminData, loadBuyerData, loadSellerData,
+    loadCatalog, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
     finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, submitReview, openModal, closeModal, submitApplication,

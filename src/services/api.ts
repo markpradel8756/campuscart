@@ -149,13 +149,50 @@ function productFromApi(value: unknown): Product | null {
   }
 }
 
-function normalizeSellerStatus(rawRole: string, rawStatus: string, hasStore: boolean): SellerStatus {
-  const s = rawStatus.toLowerCase()
-  if (s === 'approved' || s === 'active') return 'approved'
-  if (s === 'pending') return 'pending'
-  if (s === 'rejected' || s === 'declined') return 'rejected'
-  const r = rawRole.toUpperCase()
-  if (hasStore || r === 'SELLER' || r === 'VENDOR') return 'approved'
+function extractApplicationStatus(user: Record<string, unknown>): string {
+  const direct =
+    string(user.sellerStatus ?? user.seller_status) ||
+    string(user.applicationStatus ?? user.application_status) ||
+    string(user.vendorStatus ?? user.vendor_status)
+  if (direct) return direct
+
+  const nested = record(user.sellerApplication ?? user.seller_application ?? user.application ?? user.vendorApplication)
+  if (nested) {
+    const nestedStatus = string(nested.status)
+    if (nestedStatus) return nestedStatus
+  }
+
+  const apps = listFrom(user.sellerApplications ?? user.seller_applications ?? user.applications ?? user.storeApplications)
+  if (apps.length) {
+    const latest = record(apps[apps.length - 1])
+    if (latest) {
+      const latestStatus = string(latest.status)
+      if (latestStatus) return latestStatus
+    }
+  }
+  return ''
+}
+
+function normalizeSellerStatus(rawRole: string, rawStatus: string, hasStore: boolean, isSellerFlag = false): SellerStatus {
+  const s = rawStatus.trim().toLowerCase()
+  const r = rawRole.trim().toUpperCase()
+  if (
+    hasStore ||
+    isSellerFlag ||
+    s === 'approved' ||
+    s === 'active' ||
+    s === 'accepted' ||
+    s === 'verified' ||
+    r === 'SELLER' ||
+    r === 'VENDOR' ||
+    r === 'APPROVED_SELLER' ||
+    r === 'MERCHANT' ||
+    r === 'STORE_OWNER'
+  ) {
+    return 'approved'
+  }
+  if (s === 'pending' || s === 'in_review' || s === 'under_review' || s === 'submitted') return 'pending'
+  if (s === 'rejected' || s === 'declined' || s === 'denied') return 'rejected'
   return 'none'
 }
 
@@ -202,7 +239,12 @@ function userFromApi(value: unknown): Account | null {
     roleStr === 'SUPER_ADMIN' ||
     roles.includes('ADMIN') ||
     user.isAdmin === true
-  const sellerStatus = normalizeSellerStatus(roleStr, string(user.sellerStatus), Boolean(storeName))
+  const sellerStatus = normalizeSellerStatus(
+    roleStr,
+    extractApplicationStatus(user),
+    Boolean(storeName),
+    user.isSeller === true || user.isApprovedSeller === true || roles.includes('SELLER') || roles.includes('VENDOR'),
+  )
   return {
     id: `api-${rawId}`,
     apiId: Number.isSafeInteger(apiId) ? apiId : undefined,
@@ -323,6 +365,7 @@ export interface ApiProfile {
   studentNumber: string
   isAdmin?: boolean
   isSeller?: boolean
+  sellerStatus?: SellerStatus
   storeName?: string
   storeId?: number
 }
@@ -439,30 +482,38 @@ export const api = {
     if (!email || (typeof id !== 'number' && !string(id))) {
       throw new ApiError('The API returned an unexpected account profile format.')
     }
-    const name = [string(user?.firstName), string(user?.lastName)].filter(Boolean).join(' ')
+    const name = [string(user?.firstName ?? user?.first_name), string(user?.lastName ?? user?.last_name)].filter(Boolean).join(' ')
     const roleStr = string(user?.role).toUpperCase()
     const roles = Array.isArray(user?.roles) ? user.roles.map((r) => string(r).toUpperCase()) : []
-    const storeObj = record(user?.store)
+    const storeObj = record(user?.store) ?? (Array.isArray(user?.stores) ? record(user.stores[0]) : undefined)
     const storeId = number(storeObj?.id)
-    const storeName = string(storeObj?.name)
+    const storeName = string(storeObj?.name ?? user?.storeName)
+    const sellerStatus = normalizeSellerStatus(
+      roleStr,
+      user ? extractApplicationStatus(user) : '',
+      Boolean(storeName),
+      user?.isSeller === true || user?.isApprovedSeller === true || roles.includes('SELLER') || roles.includes('VENDOR'),
+    )
     return {
       id: String(id),
       email,
       name: name || string(user?.name) || email,
-      studentNumber: string(user?.studentNumber),
+      studentNumber: string(user?.studentNumber ?? user?.student_number),
       isAdmin:
         roleStr === 'ADMIN' ||
         roleStr === 'SUPER_ADMIN' ||
         roles.includes('ADMIN') ||
         user?.isAdmin === true,
-      isSeller:
-        roleStr === 'SELLER' ||
-        roleStr === 'VENDOR' ||
-        roles.includes('SELLER') ||
-        Boolean(storeName),
+      isSeller: sellerStatus === 'approved',
+      sellerStatus,
       storeName: storeName || undefined,
       storeId: Number.isSafeInteger(storeId) ? storeId : undefined,
     }
+  },
+  async getUser(id: string, token: string, options?: RequestFeedback): Promise<Account | null> {
+    const payload = await request(`/users/${encodeURIComponent(id)}`, { ...options, token })
+    const user = record(payload)?.user ?? payload
+    return userFromApi(user)
   },
   async updateProfile(token: string, input: { firstName: string; lastName: string }): Promise<void> {
     await request('/users/profile', { method: 'PATCH', token, body: input, ignoreSuccessBody: true })

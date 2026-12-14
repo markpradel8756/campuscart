@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 import { CATEGORIES, PICKUP_LOCATIONS, STORE_TYPES } from '../data/constants'
@@ -7,10 +7,50 @@ import { CATEGORIES, PICKUP_LOCATIONS, STORE_TYPES } from '../data/constants'
 const store = useMarketplace()
 const { currentAccount, isGuest, isAdmin, myApplication } = store
 
-const status = computed(() => currentAccount.value?.sellerStatus ?? 'none')
+const status = computed<'none' | 'pending' | 'approved' | 'rejected'>(() => {
+  const accStatus = currentAccount.value?.sellerStatus
+  const appStatus = myApplication.value?.status?.toLowerCase()
+  if (accStatus === 'approved' || appStatus === 'approved') return 'approved'
+  if (accStatus === 'rejected' || appStatus === 'rejected') return 'rejected'
+  if (accStatus === 'pending' || appStatus === 'pending') return 'pending'
+  return 'none'
+})
 const reapplying = ref(false)
 const submitting = ref(false)
+const checkingStatus = ref(false)
 const showForm = computed(() => status.value === 'none' || (status.value === 'rejected' && reapplying.value))
+
+async function checkStatus(manual = false) {
+  if (checkingStatus.value || isGuest.value || isAdmin.value) return
+  checkingStatus.value = true
+  try {
+    await store.refreshAccountStatus()
+    if (manual) {
+      store.showToast(
+        status.value === 'approved'
+          ? 'Your seller application is approved! Seller tools are unlocked.'
+          : status.value === 'rejected'
+            ? 'Your application status was updated.'
+            : 'Status is still pending review.',
+      )
+    }
+  } finally {
+    checkingStatus.value = false
+  }
+}
+
+function onWindowFocus() {
+  if (status.value === 'pending') void checkStatus(false)
+}
+
+onMounted(() => {
+  if (!isGuest.value && !isAdmin.value) void checkStatus(false)
+  window.addEventListener('focus', onWindowFocus)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', onWindowFocus)
+})
 
 const categories = CATEGORIES.filter((c) => c.name !== 'All items').map((c) => c.name)
 const form = reactive({
@@ -161,6 +201,9 @@ const steps = computed(() => [
           </ol>
           <div class="card-actions">
             <button v-if="status === 'approved'" type="button" class="btn btn-primary" @click="store.setSellerMode(true)">Go to seller dashboard</button>
+            <button v-if="status === 'pending'" type="button" class="btn btn-primary" :disabled="checkingStatus" @click="checkStatus(true)">
+              <AppIcon name="refresh" :size="14" /> {{ checkingStatus ? 'Checking…' : 'Check status' }}
+            </button>
             <button v-if="status === 'rejected'" type="button" class="btn btn-primary" @click="startReapply">Apply again</button>
             <button type="button" class="btn btn-secondary" @click="store.navigate('marketplace')">Keep shopping</button>
           </div>
