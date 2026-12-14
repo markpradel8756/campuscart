@@ -12,7 +12,7 @@ import ProductEditorModal from './components/modals/ProductEditorModal.vue'
 import ReviewModal from './components/modals/ReviewModal.vue'
 import SimpleModals from './components/modals/SimpleModals.vue'
 import { useMarketplace } from './composables/useMarketplace'
-import { restoreApiSession, sessionStatus } from './composables/apiState'
+import { loadCatalog, restoreApiSession, sessionStatus } from './composables/apiState'
 import { SIDEBAR_NAV } from './data/navigation'
 import { safeRedirect } from './router/paths'
 
@@ -28,7 +28,10 @@ const sidebarCounts = computed<Partial<Record<Page, number>>>(() =>
 )
 const activePage = computed(() => currentPage.value as Page)
 onMounted(() => {
-  if (store.apiEnabled) void restoreApiSession()
+  if (store.apiEnabled) {
+    void loadCatalog()
+    void restoreApiSession()
+  }
 })
 
 async function retrySession() {

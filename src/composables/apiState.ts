@@ -291,7 +291,8 @@ export function mergeProductImages(products: Product[]): Product[] {
 export async function loadCatalog(force = false) {
   if (!apiEnabled) return
   if (!force && (catalogStatus.value === 'loading' || catalogStatus.value === 'ready')) return
-  catalogStatus.value = 'loading'
+  const hadProducts = apiProducts.value.length > 0
+  if (!hadProducts) catalogStatus.value = 'loading'
   catalogSlow.value = false
   catalogError.value = ''
   try {
@@ -300,13 +301,13 @@ export async function loadCatalog(force = false) {
       api.listCategories().catch(() => [] as ApiCategory[]),
       api.listStores().catch(() => [] as ApiStore[]),
     ])
-    apiProducts.value = mergeProductImages(prods.filter((p) => !isUserRemoved(p.storeOwnerId, '')))
+    apiProducts.value = mergeProductImages(prods)
     if (cats.length) apiCategories.value = cats
     if (stores.length) apiStores.value = stores
     catalogStatus.value = 'ready'
   } catch (error) {
     catalogError.value = error instanceof ApiError ? error.message : 'Could not load products. Please try again.'
-    catalogStatus.value = 'error'
+    if (!hadProducts) catalogStatus.value = 'error'
   }
 }
 
@@ -380,7 +381,7 @@ export async function loadAdminData(force = false) {
 
     if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
     if (productsRes.status === 'fulfilled') {
-      apiProducts.value = mergeProductImages(productsRes.value.filter((p) => !isUserRemoved(p.storeOwnerId, '')))
+      apiProducts.value = mergeProductImages(productsRes.value)
       catalogStatus.value = 'ready'
     }
 

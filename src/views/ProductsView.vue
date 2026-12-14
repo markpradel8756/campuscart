@@ -11,7 +11,10 @@ const products = computed(() => (role.value === 'Admin' ? store.products.value :
 
 onMounted(() => {
   if (role.value === 'Admin') void store.loadAdminData(true)
-  else void store.loadSellerData()
+  else {
+    void store.loadCatalog(true)
+    void store.loadSellerData()
+  }
 })
 
 async function remove(p: Product) {

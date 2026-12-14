@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import CatalogFeedback from '../components/CatalogFeedback.vue'
 import ProductGrid from '../components/ProductGrid.vue'
@@ -45,6 +45,11 @@ const categories = computed(() => {
     .filter((name) => name && !known.has(name))
     .map((name) => ({ name, icon: 'box' }))
   return [...CATEGORIES, ...extra]
+})
+watch(categories, (list) => {
+  if (filters.category !== 'All items' && !list.some((c) => c.name === filters.category)) {
+    filters.category = 'All items'
+  }
 })
 const conditions = computed(() => {
   const known = new Set<string>(CONDITIONS)

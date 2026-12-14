@@ -624,9 +624,11 @@ async function adminDeleteUser(user: Account): Promise<boolean> {
       }
       apiUsers.value = apiUsers.value.filter((u) => u.apiId !== user.apiId && normalizeEmail(u.email) !== email)
       apiApplications.value = apiApplications.value.filter((a) => normalizeEmail(a.email) !== email)
-      apiProducts.value = apiProducts.value.filter(
-        (p) => p.storeOwnerId !== user.apiId && !(user.storeId && p.storeId === user.storeId) && !(user.storeName && p.store === user.storeName),
-      )
+      if (serverDeleted) {
+        apiProducts.value = apiProducts.value.filter(
+          (p) => p.storeOwnerId !== user.apiId && !(user.storeId && p.storeId === user.storeId) && !(user.storeName && p.store === user.storeName),
+        )
+      }
     }
   }
   const removedIds = new Set(
@@ -1098,7 +1100,15 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
 
   const activeToken = getApiToken()
   if (apiEnabled && activeToken) {
-    const catId = cleanData.categoryId ?? apiCategories.value.find((c) => c.name === cleanData.category)?.id ?? apiCategories.value[0]?.id ?? 1
+    if (!apiCategories.value.length) {
+      const liveCats = await api.listCategories().catch(() => [])
+      if (liveCats.length) apiCategories.value = liveCats
+    }
+    const matchedCat =
+      (cleanData.categoryId ? apiCategories.value.find((c) => c.id === cleanData.categoryId) : undefined) ??
+      apiCategories.value.find((c) => c.name.toLowerCase() === cleanData.category.toLowerCase()) ??
+      apiCategories.value[0]
+    const catId = matchedCat?.id ?? 1
     const payload = {
       name: cleanData.name,
       description: cleanData.description || `${cleanData.condition ? `${cleanData.condition} · ` : ''}${cleanData.name}`,
@@ -1106,16 +1116,29 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
       stock: cleanData.stock,
       categoryId: catId,
     }
-    const publishCreated = (created: Product) => {
-      const withImage: Product = {
-        ...created,
-        store: created.store || currentAccount.value?.storeName || 'Campus seller',
-        condition: created.condition || cleanData.condition,
-        image: cleanData.image || created.image,
+    const publishCreated = (created: Product | null) => {
+      if (created) {
+        const resolvedStore =
+          created.store && created.store !== 'Campus seller'
+            ? created.store
+            : currentAccount.value?.storeName || created.store || 'Campus seller'
+        const resolvedCategory =
+          created.category && created.category !== 'Uncategorized'
+            ? created.category
+            : matchedCat?.name || cleanData.category
+        const withImage: Product = {
+          ...created,
+          store: resolvedStore,
+          category: resolvedCategory,
+          condition: created.condition || cleanData.condition,
+          image: cleanData.image || created.image,
+        }
+        saveProductImage(withImage.id, withImage.image)
+        apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
+        apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
       }
-      saveProductImage(withImage.id, withImage.image)
-      apiProducts.value = [withImage, ...apiProducts.value.filter((p) => p.id !== withImage.id)]
-      apiMyProducts.value = [withImage, ...apiMyProducts.value.filter((p) => p.id !== withImage.id)]
+      void loadCatalog(true)
+      void loadSellerData()
       showToast('Your listing is now live on CampusCart.')
       return true
     }
@@ -1126,13 +1149,13 @@ async function saveProduct(data: Omit<Product, 'id' | 'store' | 'rating'>, editi
 
     try {
       const created = await api.createProduct(activeToken, payload)
-      if (created) return publishCreated(created)
+      return publishCreated(created)
     } catch (error) {
       if (error instanceof ApiError && /create a store|store first|no store/i.test(error.message)) {
         try {
           await ensureSellerStore(currentAccount.value?.storeName || undefined)
           const retried = await api.createProduct(activeToken, payload)
-          if (retried) return publishCreated(retried)
+          return publishCreated(retried)
         } catch (retryError) {
           if (retryError instanceof ApiError && retryError.status === 403) {
             showToast('Your seller approval is active. Please sign out and sign back in once to finish setting up your store.')

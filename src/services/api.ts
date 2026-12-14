@@ -614,7 +614,8 @@ export const api = {
     input: { name: string; description: string; price: number; stock: number; categoryId: number },
   ): Promise<Product | null> {
     const payload = await request('/products', { method: 'POST', token, body: input })
-    return productFromApi(payload)
+    const item = record(payload)?.product ?? payload
+    return productFromApi(item)
   },
   async deleteProduct(token: string, id: number): Promise<void> {
     await request(`/products/${id}`, { method: 'DELETE', token, ignoreSuccessBody: true })

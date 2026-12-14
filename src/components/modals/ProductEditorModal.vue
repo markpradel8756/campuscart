@@ -34,6 +34,7 @@ const previewSrc = computed(() => form.image.trim() || IMAGE_FALLBACK)
 
 watch(open, (o) => {
   if (!o) return
+  if (store.apiEnabled && !apiCategories.value.length) void store.loadCatalog(true)
   errors.value = {}
   selectedFileName.value = ''
   uploadingImage.value = false
@@ -43,6 +44,13 @@ watch(open, (o) => {
   Object.assign(form, p
     ? { name: p.name, description: p.description ?? '', price: p.price, stock: p.stock, category: p.category || defaultCat, condition: p.condition || 'Like new', image: p.image }
     : { name: '', description: '', price: '', stock: 1, category: defaultCat, condition: 'Like new', image: '' })
+})
+
+watch(categoryOptions, (opts) => {
+  if (!open.value || !opts.length) return
+  if (!opts.some((c) => c.name === form.category)) {
+    form.category = opts[0]!.name
+  }
 })
 
 async function onFileChange(event: Event) {
