@@ -472,7 +472,7 @@ async function submitForgotReset() {
       <form class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitLogin">
         <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
         <label class="field">
-          <span>Email (school or personal)</span>
+          <span>Email</span>
           <input v-model="login.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
           <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
         </label>
@@ -580,7 +580,7 @@ async function submitForgotReset() {
             <span v-if="errors.college" id="register-college-error" class="field-error">{{ errors.college }}</span>
           </div>
           <label class="field span-2">
-            <span>Email (school or personal)</span>
+            <span>Email</span>
             <input v-model="reg.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" />
             <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
             <span class="field-hint">We’ll send a 6-digit verification code to confirm this is a real email.</span>
@@ -678,7 +678,7 @@ async function submitForgotReset() {
       <form v-if="forgotState.step === 'email'" class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitForgotEmail">
         <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
         <label class="field">
-          <span>Email (school or personal)</span>
+          <span>Email</span>
           <input v-model="forgotState.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
           <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
         </label>

@@ -173,7 +173,7 @@ function save() {
             <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
           </label>
           <label class="field">
-            <span>Email (school or personal)</span>
+            <span>Email</span>
             <input v-model="form.email" class="input" type="email" required :aria-invalid="!!errors.email" />
             <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
           </label>
