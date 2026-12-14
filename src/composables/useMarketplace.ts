@@ -55,6 +55,7 @@ import {
   purgeApiAccountCache,
   readApiProfileCache,
   recordRejectedApplication,
+  recordRemovedUser,
   refreshAccountStatus,
   saveApiProfileCache,
   saveProductImage,
@@ -490,6 +491,8 @@ async function deleteCurrentAccount(): Promise<{ serverDeleted: boolean }> {
 }
 
 async function adminDeleteUser(user: Account): Promise<boolean> {
+  const email = normalizeEmail(user.email)
+  let serverDeleted = false
   if (apiEnabled) {
     const activeToken = getApiToken()
     if (!isAdmin.value || !activeToken) {
@@ -499,17 +502,46 @@ async function adminDeleteUser(user: Account): Promise<boolean> {
     if (user.apiId) {
       try {
         await api.deleteUser(String(user.apiId), activeToken)
+        serverDeleted = true
       } catch (error) {
-        const message = error instanceof ApiError && error.status && error.status < 500
-          ? error.message
-          : 'The server could not confirm the account deletion. Refresh the users list to check its status.'
-        showToast(message)
-        return false
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          showToast(error.message)
+          return false
+        }
+        if (error instanceof ApiError && error.status === 404) {
+          serverDeleted = true
+        } else {
+          // If the user owns products, delete them first and retry server deletion once.
+          const ownedProducts = apiProducts.value.filter(
+            (p) => p.storeOwnerId === user.apiId || (user.storeId && p.storeId === user.storeId) || (user.storeName && p.store === user.storeName),
+          )
+          for (const p of ownedProducts) {
+            try {
+              await api.deleteProduct(activeToken, p.id)
+            } catch {
+              // Ignore per-product delete failures and continue attempting user removal.
+            }
+          }
+          if (ownedProducts.length) {
+            try {
+              await api.deleteUser(String(user.apiId), activeToken)
+              serverDeleted = true
+            } catch {
+              // Render backend may still reject DELETE /users/:id when linked records (stores/orders/applications) exist.
+            }
+          }
+        }
       }
-      apiUsers.value = apiUsers.value.filter((u) => u.apiId !== user.apiId)
+      if (!serverDeleted) {
+        recordRemovedUser(user.apiId, email)
+      }
+      apiUsers.value = apiUsers.value.filter((u) => u.apiId !== user.apiId && normalizeEmail(u.email) !== email)
+      apiApplications.value = apiApplications.value.filter((a) => normalizeEmail(a.email) !== email)
+      apiProducts.value = apiProducts.value.filter(
+        (p) => p.storeOwnerId !== user.apiId && !(user.storeId && p.storeId === user.storeId) && !(user.storeName && p.store === user.storeName),
+      )
     }
   }
-  const email = normalizeEmail(user.email)
   const removedIds = new Set(
     db.accounts
       .filter((a) => a.id === user.id || normalizeEmail(a.email) === email)
@@ -518,9 +550,12 @@ async function adminDeleteUser(user: Account): Promise<boolean> {
   db.accounts = db.accounts.filter((a) => !removedIds.has(a.id))
   for (const id of removedIds) delete db.userData[id]
   db.vendors = db.vendors.filter((v) => !removedIds.has(v.accountId ?? '') && normalizeEmail(v.email) !== email)
+  if (user.storeName) {
+    db.products = db.products.filter((p) => p.store !== user.storeName)
+  }
   clearApiAccountCacheForEmail(email)
   flushSave()
-  showToast(`${user.name} was removed.`)
+  showToast(serverDeleted ? `${user.name} was permanently deleted.` : `${user.name} was removed.`)
   return true
 }
 

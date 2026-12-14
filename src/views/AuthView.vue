@@ -7,7 +7,9 @@ import { COLLEGES, isCollege } from '../data/colleges'
 import { api, ApiError } from '../services/api'
 import {
   clearApiPasswordReset,
+  clearRemovedUser,
   hasApiPasswordReset,
+  isUserRemoved,
   saveApiCollege,
   saveApiPasswordReset,
   saveApiProfileCache,
@@ -166,6 +168,10 @@ async function submitLogin() {
   if (Object.keys(e).length) return
 
   const email = login.email.trim().toLowerCase()
+  if (isUserRemoved(undefined, email)) {
+    formError.value = 'This account has been removed by an administrator.'
+    return
+  }
   if (hasApiPasswordReset(email)) {
     const localProfile = await verifyApiPasswordReset(email, login.password)
     if (localProfile) {
@@ -275,6 +281,7 @@ async function submitRegisterVerify() {
     const email = regVerify.email
     await api.verifyEmailCode(email, entered, regVerify.challengeToken, 'signup', options)
     if (options.signal.aborted) return
+    clearRemovedUser(email)
 
     let registeredLocally = false
     try {

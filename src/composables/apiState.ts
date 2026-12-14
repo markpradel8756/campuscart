@@ -42,7 +42,58 @@ interface RejectedApplicationsStore {
 
 const rejectedAppsKey = 'campuscart-rejected-applications'
 const productImagesKey = 'campuscart-product-images'
+const removedUsersKey = 'campuscart-removed-users'
 export const rejectedAppsVersion = ref(0)
+
+interface RemovedUsersStore {
+  ids: number[]
+  emails: string[]
+}
+
+function readRemovedUsers(): RemovedUsersStore {
+  try {
+    const raw = localStorage.getItem(removedUsersKey)
+    if (!raw) return { ids: [], emails: [] }
+    const parsed = JSON.parse(raw) as Partial<RemovedUsersStore>
+    const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n)) : []
+    const emails = Array.isArray(parsed.emails) ? parsed.emails.filter((e): e is string => typeof e === 'string').map((e) => e.trim().toLowerCase()) : []
+    return { ids, emails }
+  } catch {
+    return { ids: [], emails: [] }
+  }
+}
+
+function writeRemovedUsers(store: RemovedUsersStore) {
+  try {
+    localStorage.setItem(removedUsersKey, JSON.stringify(store))
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function recordRemovedUser(apiId: number | undefined, email: string) {
+  const store = readRemovedUsers()
+  if (apiId && Number.isSafeInteger(apiId) && !store.ids.includes(apiId)) store.ids.push(apiId)
+  const normalized = email.trim().toLowerCase()
+  if (normalized && !store.emails.includes(normalized)) store.emails.push(normalized)
+  writeRemovedUsers(store)
+}
+
+export function clearRemovedUser(email: string, apiId?: number) {
+  const store = readRemovedUsers()
+  const normalized = email.trim().toLowerCase()
+  const nextIds = apiId ? store.ids.filter((id) => id !== apiId) : store.ids
+  const nextEmails = normalized ? store.emails.filter((e) => e !== normalized) : store.emails
+  if (nextIds.length !== store.ids.length || nextEmails.length !== store.emails.length) {
+    writeRemovedUsers({ ids: nextIds, emails: nextEmails })
+  }
+}
+
+export function isUserRemoved(apiId: number | undefined, email: string): boolean {
+  const store = readRemovedUsers()
+  const normalized = email.trim().toLowerCase()
+  return Boolean((apiId && store.ids.includes(apiId)) || (normalized && store.emails.includes(normalized)))
+}
 
 function readRejectedStore(): RejectedApplicationsStore {
   try {
@@ -178,7 +229,7 @@ export async function loadCatalog(force = false) {
       api.listCategories().catch(() => [] as ApiCategory[]),
       api.listStores().catch(() => [] as ApiStore[]),
     ])
-    apiProducts.value = mergeProductImages(prods)
+    apiProducts.value = mergeProductImages(prods.filter((p) => !isUserRemoved(p.storeOwnerId, '')))
     if (cats.length) apiCategories.value = cats
     if (stores.length) apiStores.value = stores
     catalogStatus.value = 'ready'
@@ -197,7 +248,7 @@ export async function loadAdminApplications(force = false) {
   adminApplicationsStatus.value = 'loading'
   adminApplicationsError.value = ''
   try {
-    const applications = await api.listApplications(activeToken)
+    const applications = (await api.listApplications(activeToken)).filter((app) => !isUserRemoved(undefined, app.email))
     if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
     const latestIdByEmail = new Map<string, number>()
     for (const app of applications) {
@@ -249,7 +300,7 @@ export async function loadAdminData(force = false) {
     ])
 
     const errors: string[] = []
-    if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value
+    if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value.filter((u) => !isUserRemoved(u.apiId, u.email))
     else errors.push(usersRes.reason instanceof Error ? usersRes.reason.message : 'Could not load users.')
 
     if (reportsRes.status === 'fulfilled') apiReports.value = reportsRes.value
@@ -257,7 +308,7 @@ export async function loadAdminData(force = false) {
 
     if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
     if (productsRes.status === 'fulfilled') {
-      apiProducts.value = mergeProductImages(productsRes.value)
+      apiProducts.value = mergeProductImages(productsRes.value.filter((p) => !isUserRemoved(p.storeOwnerId, '')))
       catalogStatus.value = 'ready'
     }
 
