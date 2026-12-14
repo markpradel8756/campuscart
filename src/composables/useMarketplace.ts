@@ -61,6 +61,7 @@ import {
   recordRejectedApplication,
   recordRemovedUser,
   refreshAccountStatus,
+  saveApiCollege,
   saveApiProfileCache,
   savePendingStoreName,
   saveProductImage,
@@ -658,6 +659,13 @@ function updateAccount(changes: Partial<Account>): string | null {
   }
   const oldStore = acc.storeName
   Object.assign(acc, changes)
+
+  if (changes.college) {
+    saveApiCollege(acc.email, changes.college)
+    if (apiProfile.value && normalizeEmail(apiProfile.value.email) === normalizeEmail(acc.email)) {
+      apiProfile.value = { ...apiProfile.value, college: changes.college }
+    }
+  }
 
   const activeToken = getApiToken()
   if (apiEnabled && activeToken) {

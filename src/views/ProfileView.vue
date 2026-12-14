@@ -3,7 +3,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import BaseModal from '../components/BaseModal.vue'
 import { EMAIL_PATTERN, useMarketplace } from '../composables/useMarketplace'
-import { CAMPUSES, DEPARTMENTS, IMAGE_FALLBACK, STORE_TYPES, initialsOf, onImageError, readImageFile } from '../data/constants'
+import { COLLEGES, isCollege } from '../data/colleges'
+import { CAMPUSES, IMAGE_FALLBACK, STORE_TYPES, initialsOf, onImageError, readImageFile } from '../data/constants'
 
 const props = defineProps<{ mode: 'profile' | 'store' }>()
 const store = useMarketplace()
@@ -17,7 +18,7 @@ const fromAccount = () => {
     name: isStore.value ? a?.storeName ?? '' : a?.name ?? '',
     email: a?.email ?? '',
     campus: a?.campus ?? CAMPUSES[0],
-    department: a?.department ?? DEPARTMENTS[0],
+    college: a?.college ?? '',
     storeType: a?.storeType ?? STORE_TYPES[0],
     payments: a?.storePayments ?? 'Cash on pickup, GCash',
     image: isStore.value ? a?.storeImageUrl ?? '' : a?.avatarUrl ?? '',
@@ -108,9 +109,10 @@ function save() {
   errors.payments = isStore.value && !form.payments.trim() ? 'Add at least one payment method.' : ''
   if (errors.name || errors.email || errors.payments || errors.image) return
   const cleanImage = form.image.trim()
+  const college = isCollege(form.college) ? form.college : undefined
   const changes = isStore.value
     ? { storeName: form.name.trim(), storeType: form.storeType, storePayments: form.payments.trim(), storeImageUrl: cleanImage || undefined, campus: form.campus, email: form.email, notificationsOn: form.notifications }
-    : { name: form.name.trim(), department: form.department, avatarUrl: cleanImage || undefined, campus: form.campus, email: form.email, notificationsOn: form.notifications }
+    : { name: form.name.trim(), college, avatarUrl: cleanImage || undefined, campus: form.campus, email: form.email, notificationsOn: form.notifications }
   const error = store.updateAccount(changes)
   if (error) {
     errors.email = error
@@ -145,8 +147,7 @@ function save() {
         <span class="badge"><AppIcon name="shield" :size="11" />{{ isStore ? 'Approved vendor' : 'Verified student' }}</span>
         <div class="profile-facts">
           <div v-if="currentAccount.studentNumber"><AppIcon name="tag" :size="15" />{{ currentAccount.studentNumber }}</div>
-          <div v-if="currentAccount.college"><AppIcon name="book" :size="15" />College {{ currentAccount.college }}</div>
-          <div><AppIcon name="book" :size="15" />{{ currentAccount.department }}</div>
+          <div v-if="currentAccount.college"><AppIcon name="book" :size="15" />College: {{ currentAccount.college }}</div>
           <div><AppIcon name="map-pin" :size="15" />{{ currentAccount.campus }}</div>
           <div v-if="isStore"><AppIcon name="box" :size="15" />{{ myProducts.length }} listing{{ myProducts.length === 1 ? '' : 's' }}</div>
           <div v-else><AppIcon name="store" :size="15" />{{ sellerLabel }}</div>
@@ -185,9 +186,10 @@ function save() {
             </select>
           </label>
           <label v-if="!isStore" class="field">
-            <span>Department</span>
-            <select v-model="form.department" class="select">
-              <option v-for="d in DEPARTMENTS" :key="d">{{ d }}</option>
+            <span>College</span>
+            <select v-model="form.college" class="select">
+              <option disabled value="">Select your college</option>
+              <option v-for="c in COLLEGES" :key="c" :value="c">{{ c }}</option>
             </select>
           </label>
           <label v-else class="field">
