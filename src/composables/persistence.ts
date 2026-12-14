@@ -17,7 +17,7 @@ import { isCollege } from '../data/colleges'
 
 export const STORAGE_KEY = 'campuscart-state'
 const LEGACY_KEYS = ['campus-market-demo', 'campuscart-demo']
-const VERSION = 4
+const VERSION = 5
 
 export interface PersistedState {
   products: Product[]

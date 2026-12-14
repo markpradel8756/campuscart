@@ -40,6 +40,7 @@ import {
   apiStores,
   apiUsers,
   getApiToken,
+  hasApiToken,
   loadAdminData,
   loadBuyerData,
   loadCatalog,
@@ -59,18 +60,21 @@ const products = computed<Product[]>(() => {
 })
 
 const accounts = computed<Account[]>(() => {
+  if (apiEnabled && hasApiToken.value && isAdmin.value) return apiUsers.value
   if (!apiEnabled || !apiUsers.value.length) return db.accounts
   const emails = new Set(apiUsers.value.map((u) => u.email.toLowerCase()))
   return [...apiUsers.value, ...db.accounts.filter((a) => !emails.has(a.email.toLowerCase()))]
 })
 
 const vendors = computed<VendorApplication[]>(() => {
+  if (apiEnabled && hasApiToken.value && isAdmin.value) return apiApplications.value
   if (!apiEnabled || !apiApplications.value.length) return db.vendors
   const ids = new Set(apiApplications.value.map((v) => v.id))
   return [...apiApplications.value, ...db.vendors.filter((v) => !ids.has(v.id))]
 })
 
 const reports = computed<ProductReport[]>(() => {
+  if (apiEnabled && hasApiToken.value && isAdmin.value) return apiReports.value
   if (!apiEnabled || !apiReports.value.length) return db.reports
   const ids = new Set(apiReports.value.map((r) => r.id))
   return [...apiReports.value, ...db.reports.filter((r) => !ids.has(r.id))]
@@ -712,6 +716,12 @@ async function submitApplication(data: ApplicationInput) {
     try {
       const reason = `${data.name.trim()} (${data.type} · ${data.category} · ${data.location}): ${data.description.trim()}`
       await api.applySeller(activeToken, reason)
+      acc.sellerStatus = 'pending'
+      acc.storeType = data.type
+      if (!acc.storeName) acc.storeName = data.name.trim()
+      notify(acc.id, `Your seller application for “${data.name.trim()}” was submitted for review.`, 'sell')
+      showToast('Application submitted for review.')
+      return
     } catch (error) {
       showToast(error instanceof ApiError ? error.message : 'Could not submit application to server.')
       return

@@ -67,7 +67,11 @@ export async function loadAdminData(force = false) {
     else errors.push(usersRes.reason instanceof Error ? usersRes.reason.message : 'Could not load users.')
 
     if (appsRes.status === 'fulfilled') apiApplications.value = appsRes.value
+    else errors.push(appsRes.reason instanceof Error ? appsRes.reason.message : 'Could not load seller applications.')
+
     if (reportsRes.status === 'fulfilled') apiReports.value = reportsRes.value
+    else errors.push(reportsRes.reason instanceof Error ? reportsRes.reason.message : 'Could not load reports.')
+
     if (storesRes.status === 'fulfilled') apiStores.value = storesRes.value
     if (productsRes.status === 'fulfilled') {
       apiProducts.value = productsRes.value
@@ -384,6 +388,7 @@ function readLocalSession(): ApiProfile | null {
 }
 
 let token = apiEnabled ? readToken() : ''
+export const hasApiToken = ref(Boolean(token))
 const initialLocalProfile = apiEnabled && !token ? readLocalSession() : null
 export const apiProfile = shallowRef<(ApiProfile & { college?: College }) | null>(
   initialLocalProfile ? { ...initialLocalProfile, college: readApiCollege(initialLocalProfile.email) } : null,
@@ -408,6 +413,7 @@ export function purgeApiAccountCache(email: string) {
 
 export function setApiSession(newToken: string, profile: ApiProfile | null) {
   token = newToken
+  hasApiToken.value = Boolean(newToken)
   if (profile) saveApiProfileCache(profile)
   apiProfile.value = profile && { ...profile, college: readApiCollege(profile.email) }
   sessionStatus.value = 'ready'
@@ -440,6 +446,7 @@ export function setApiSession(newToken: string, profile: ApiProfile | null) {
 
 export function setLocalApiSession(profile: ApiProfile) {
   token = ''
+  hasApiToken.value = false
   saveApiProfileCache(profile)
   apiProfile.value = { ...profile, college: readApiCollege(profile.email) }
   sessionStatus.value = 'ready'

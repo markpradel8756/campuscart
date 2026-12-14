@@ -5,7 +5,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
-const { vendors, adminDataStatus } = store
+const { vendors, adminDataStatus, adminDataError } = store
 onMounted(() => {
   void store.loadAdminData(true)
 })
@@ -25,7 +25,14 @@ const list = computed(() => [...vendors.value].reverse())
       </button>
     </header>
 
-    <div v-if="!list.length" class="empty-state">
+    <p v-if="adminDataError" class="form-error" role="alert" style="margin-bottom: 14px">{{ adminDataError }}</p>
+
+    <div v-if="adminDataStatus === 'loading' && !list.length" class="empty-state">
+      <h3>Loading applications…</h3>
+      <p>Fetching seller applications from the server.</p>
+    </div>
+
+    <div v-else-if="!list.length" class="empty-state">
       <div class="empty-icon"><AppIcon name="store" :size="22" /></div>
       <h3>No vendor applications yet</h3>
       <p>New seller applications will appear here for review.</p>

@@ -5,7 +5,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
-const { reports, adminDataStatus } = store
+const { reports, adminDataStatus, adminDataError } = store
 onMounted(() => {
   void store.loadAdminData(true)
 })
@@ -24,7 +24,14 @@ onMounted(() => {
       </button>
     </header>
 
-    <div v-if="!reports.length" class="empty-state">
+    <p v-if="adminDataError" class="form-error" role="alert" style="margin-bottom: 14px">{{ adminDataError }}</p>
+
+    <div v-if="adminDataStatus === 'loading' && !reports.length" class="empty-state">
+      <h3>Loading reports…</h3>
+      <p>Fetching product reports from the server.</p>
+    </div>
+
+    <div v-else-if="!reports.length" class="empty-state">
       <div class="empty-icon"><AppIcon name="flag" :size="22" /></div>
       <h3>No product reports</h3>
       <p>Submitted listing reports will appear here.</p>
