@@ -11,6 +11,7 @@ const store = useMarketplace()
 const { currentAccount, myProducts } = store
 
 const isStore = computed(() => props.mode === 'store')
+const isVerifiedStudent = computed(() => /^[^\s@]+@carsu\.edu\.ph$/i.test((currentAccount.value?.email ?? '').trim()))
 
 const fromAccount = () => {
   const a = currentAccount.value
@@ -144,7 +145,8 @@ function save() {
         </span>
         <h2>{{ isStore ? currentAccount.storeName : currentAccount.name }}</h2>
         <p>{{ currentAccount.email }}</p>
-        <span class="badge"><AppIcon name="shield" :size="11" />{{ isStore ? 'Approved vendor' : 'Verified student' }}</span>
+        <span v-if="isStore" class="badge"><AppIcon name="shield" :size="11" />Approved vendor</span>
+        <span v-else-if="isVerifiedStudent" class="badge"><AppIcon name="shield" :size="11" />Verified student</span>
         <div class="profile-facts">
           <div v-if="currentAccount.studentNumber"><AppIcon name="tag" :size="15" />{{ currentAccount.studentNumber }}</div>
           <div v-if="currentAccount.college"><AppIcon name="book" :size="15" />College: {{ currentAccount.college }}</div>
