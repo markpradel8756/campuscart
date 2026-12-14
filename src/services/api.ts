@@ -3,14 +3,6 @@ import type { Product } from '../types'
 const baseUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '') ?? ''
 export const apiEnabled = baseUrl !== ''
 
-const configuredAdminEmails = new Set(
-  (import.meta.env.VITE_ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean),
-)
-export const isConfiguredAdmin = (email: string) => configuredAdminEmails.has(email.trim().toLowerCase())
-
 const slowDelay = 5_000
 const timeout = 90_000
 
@@ -210,8 +202,7 @@ export const api = {
         roleStr === 'ADMIN' ||
         roleStr === 'SUPER_ADMIN' ||
         roles.includes('ADMIN') ||
-        user?.isAdmin === true ||
-        isConfiguredAdmin(email),
+        user?.isAdmin === true,
     }
   },
   async deleteUser(id: string, token: string, options?: RequestFeedback): Promise<void> {

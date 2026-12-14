@@ -86,7 +86,7 @@ function syncApiAccount(profile: typeof apiProfile.value) {
     if (profile.name && profile.name !== email) acc.name = profile.name
     if (profile.studentNumber) acc.studentNumber = profile.studentNumber
     if (profile.college) acc.college = profile.college
-    if (profile.isAdmin !== undefined) acc.isAdmin = profile.isAdmin
+    acc.isAdmin = profile.isAdmin === true
   } else {
     acc = {
       id: `api-${profile.id}`,
