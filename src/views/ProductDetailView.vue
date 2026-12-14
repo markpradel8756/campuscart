@@ -16,14 +16,24 @@ const router = useRouter()
 const found = computed(() => store.products.value.find((p) => p.id === props.id) ?? null)
 onMounted(() => {
   if (store.apiEnabled && catalogStatus.value === 'idle') void loadCatalog()
-  if (store.apiEnabled && store.isSignedIn.value) void store.loadBuyerData()
 })
 watchEffect(() => {
   if (store.apiEnabled && found.value) document.title = `${found.value.name} · CampusCart`
 })
 
+const INITIAL_REVIEWS = 3
 const qty = ref(1)
-watch(() => props.id, () => (qty.value = 1))
+const selectedStar = ref<number | null>(null)
+const visibleReviewCount = ref(INITIAL_REVIEWS)
+
+watch(() => props.id, () => {
+  qty.value = 1
+  selectedStar.value = null
+  visibleReviewCount.value = INITIAL_REVIEWS
+})
+watch(selectedStar, () => {
+  visibleReviewCount.value = INITIAL_REVIEWS
+})
 
 const product = computed(() => found.value!)
 
@@ -39,13 +49,39 @@ const productReviews = computed(() =>
       (!r.productId && !r.productName && r.store === product.value.store),
   ),
 )
-const reviewableOrder = computed(() =>
-  store.isSignedIn.value ? store.getReviewableOrderForProduct(product.value.id) : null,
+const averageRating = computed(() => {
+  const list = productReviews.value
+  if (!list.length) return product.value.rating || '0.0'
+  const avg = list.reduce((sum, r) => sum + r.rating, 0) / list.length
+  return avg.toFixed(1)
+})
+const roundedAverageStars = computed(() => Math.round(Number(averageRating.value) || 0))
+const starBreakdown = computed(() => {
+  const total = productReviews.value.length
+  return [5, 4, 3, 2, 1].map((star) => {
+    const count = productReviews.value.filter((r) => r.rating === star).length
+    const percent = total ? Math.round((count / total) * 100) : 0
+    return { star, count, percent }
+  })
+})
+const filteredReviews = computed(() =>
+  selectedStar.value === null
+    ? productReviews.value
+    : productReviews.value.filter((r) => r.rating === selectedStar.value),
 )
+const visibleReviews = computed(() => filteredReviews.value.slice(0, visibleReviewCount.value))
+const remainingReviews = computed(() => Math.max(0, filteredReviews.value.length - visibleReviews.value.length))
 
-function writeProductReview() {
-  if (!reviewableOrder.value) return
-  store.openModal('review', { order: reviewableOrder.value, product: product.value })
+function selectStarFilter(star: number | null) {
+  selectedStar.value = selectedStar.value === star ? null : star
+}
+
+function showMoreReviews() {
+  visibleReviewCount.value += INITIAL_REVIEWS
+}
+
+function showFewerReviews() {
+  visibleReviewCount.value = INITIAL_REVIEWS
 }
 
 function addToCart() {
@@ -144,18 +180,75 @@ function report() {
             </button>
           </div>
 
-          <div v-if="productReviews.length || reviewableOrder" class="feedback">
+          <div v-if="productReviews.length" class="feedback">
             <div class="feedback-head">
               <h3>
                 What students are saying
-                <span v-if="productReviews.length" class="badge badge-outline">{{ productReviews.length }}</span>
+                <span class="badge badge-outline">{{ productReviews.length }}</span>
               </h3>
-              <button v-if="reviewableOrder" type="button" class="btn btn-secondary btn-sm" @click="writeProductReview">
-                <AppIcon name="star" :size="13" /> Write a review
+            </div>
+
+            <div class="rating-breakdown" aria-label="Rating breakdown">
+              <div class="rating-summary">
+                <strong>{{ averageRating }}</strong>
+                <span class="stars" :aria-label="`${averageRating} out of 5 stars`">
+                  <AppIcon
+                    v-for="n in 5"
+                    :key="n"
+                    name="star"
+                    :size="14"
+                    :class="{ 'star-empty': n > roundedAverageStars }"
+                  />
+                </span>
+                <small>{{ productReviews.length }} review{{ productReviews.length === 1 ? '' : 's' }}</small>
+              </div>
+              <div class="rating-bars">
+                <button
+                  v-for="row in starBreakdown"
+                  :key="row.star"
+                  type="button"
+                  class="rating-bar-row"
+                  :class="{ active: selectedStar === row.star }"
+                  :aria-pressed="selectedStar === row.star"
+                  :aria-label="`Filter by ${row.star} star reviews (${row.count})`"
+                  @click="selectStarFilter(row.star)"
+                >
+                  <span class="rating-bar-label">
+                    {{ row.star }} <AppIcon name="star" :size="11" />
+                  </span>
+                  <span class="rating-bar-track" aria-hidden="true">
+                    <span class="rating-bar-fill" :style="{ width: `${row.percent}%` }" />
+                  </span>
+                  <span class="rating-bar-count">{{ row.count }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="rating-filters" role="group" aria-label="Filter reviews by star rating">
+              <button
+                type="button"
+                class="rating-filter-pill"
+                :class="{ active: selectedStar === null }"
+                :aria-pressed="selectedStar === null"
+                @click="selectedStar = null"
+              >
+                All ({{ productReviews.length }})
+              </button>
+              <button
+                v-for="row in starBreakdown"
+                :key="`pill-${row.star}`"
+                type="button"
+                class="rating-filter-pill"
+                :class="{ active: selectedStar === row.star }"
+                :aria-pressed="selectedStar === row.star"
+                @click="selectStarFilter(row.star)"
+              >
+                {{ row.star }} ★ ({{ row.count }})
               </button>
             </div>
-            <div v-if="productReviews.length" class="feedback-list">
-              <blockquote v-for="r in productReviews" :key="r.id">
+
+            <div v-if="visibleReviews.length" class="feedback-list">
+              <blockquote v-for="r in visibleReviews" :key="r.id">
                 <span class="stars" :aria-label="`${r.rating} out of 5 stars`">
                   <AppIcon v-for="n in r.rating" :key="n" name="star" :size="12" />
                 </span>
@@ -163,7 +256,22 @@ function report() {
                 <cite>— {{ r.author }}<template v-if="r.orderId"> · {{ r.orderId }}</template><template v-if="r.date"> · {{ r.date }}</template></cite>
               </blockquote>
             </div>
-            <p v-else class="muted" style="font-size: 12.5px">You completed an order for this item ({{ reviewableOrder?.id }}). Share your review!</p>
+            <div v-else class="feedback-empty">
+              <p>No {{ selectedStar }}-star reviews yet.</p>
+              <button type="button" class="link-btn" @click="selectedStar = null">Show all reviews</button>
+            </div>
+
+            <div v-if="filteredReviews.length > INITIAL_REVIEWS" class="feedback-more">
+              <span class="feedback-count">Showing {{ visibleReviews.length }} of {{ filteredReviews.length }}</span>
+              <div class="feedback-more-actions">
+                <button v-if="remainingReviews > 0" type="button" class="btn btn-secondary btn-sm" @click="showMoreReviews">
+                  Show more reviews ({{ remainingReviews }} more)
+                </button>
+                <button v-if="visibleReviewCount > INITIAL_REVIEWS" type="button" class="btn btn-ghost btn-sm" @click="showFewerReviews">
+                  Show fewer
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
