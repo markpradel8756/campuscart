@@ -4,12 +4,13 @@ import ModeSwitch from './ModeSwitch.vue'
 import { useMarketplace } from '../composables/useMarketplace'
 
 const store = useMarketplace()
-const { role, isAdmin, isSignedIn, isApprovedSeller, currentAccount } = store
+const { role, isAdmin, isSignedIn, isApprovedSeller, currentAccount, browserAccount } = store
 </script>
 
 <template>
   <div class="subbar-right">
-    <template v-if="isAdmin">
+    <span v-if="browserAccount">Browser only · {{ browserAccount.name.split(' ')[0] }}</span>
+    <template v-else-if="isAdmin">
       <RouterLink v-if="role !== 'Admin'" to="/admin" class="subbar-link">
         <AppIcon name="shield" :size="14" /><span>Admin dashboard</span>
       </RouterLink>
@@ -24,7 +25,7 @@ const { role, isAdmin, isSignedIn, isApprovedSeller, currentAccount } = store
         <span>{{ currentAccount?.sellerStatus === 'pending' ? 'Seller application pending' : 'Become a seller' }}</span>
       </button>
     </template>
-    <template v-if="isSignedIn">
+    <template v-if="isSignedIn || browserAccount">
       <span class="v-divider" aria-hidden="true" />
       <button type="button" class="subbar-link" @click="store.logout()">
         <AppIcon name="logout" :size="14" /><span>Log out</span>

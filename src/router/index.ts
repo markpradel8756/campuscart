@@ -118,6 +118,7 @@ router.beforeEach(async (to): Promise<RouteLocationRaw | true> => {
     return true
   }
   if (access === 'admin') return store.isAdmin.value ? true : store.isSignedIn.value ? { path: '/' } : toLogin
+  if (to.meta.page === 'cart' && store.browserAccount.value) return true
   if (access === 'buyer' && !store.isSignedIn.value) return toLogin
   if (access === 'seller') {
     if (!store.isSignedIn.value) return toLogin

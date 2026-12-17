@@ -25,10 +25,10 @@ function getEmailCopy(purpose) {
   return {
     subject: 'CampusCart — Password reset verification code',
     heading: 'Password reset verification code',
-    intro: 'Use the 6-digit verification code below to verify your email and reset your CampusCart password.',
+    intro: 'Use this code to reset your browser password for saved finds and your cart. Your CampusCart account password will stay the same.',
     footer: 'If you did not request a password reset on CampusCart, you can safely ignore this email.',
-    textIntro: 'Your CampusCart password reset verification code is',
-    textFooter: 'If you did not request a password reset, you can safely ignore this email.',
+    textIntro: 'Your CampusCart browser password reset code is',
+    textFooter: 'Your account password stays the same. If you did not request this code, you can safely ignore this email.',
   }
 }
 

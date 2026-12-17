@@ -47,8 +47,8 @@ function onStorageEvent(event: StorageEvent) {
   syncLocalStateFromStorage(event.key)
 }
 
-watch(store.isSignedIn, (signedIn) => {
-  if (signedIn) return
+watch([store.isSignedIn, store.browserAccount], ([signedIn, browserAccount]) => {
+  if (signedIn || browserAccount) return
   store.closeModal()
   mobileMenuOpen.value = false
   store.filters.savedOnly = false

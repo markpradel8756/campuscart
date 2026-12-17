@@ -84,7 +84,7 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
           <span v-if="cartCount" class="count-badge">{{ cartCount }}</span>
         </button>
         <RouterLink v-if="isGuest" :to="store.authLocation('login')" class="btn btn-primary btn-sm signin-btn" aria-label="Sign in">
-          <AppIcon name="user" :size="15" /><span>Sign in</span>
+          <AppIcon name="user" :size="15" /><span>{{ store.browserAccount.value ? 'Sign in online' : 'Sign in' }}</span>
         </RouterLink>
         <RouterLink v-else-if="isAdmin" to="/admin" class="avatar header-avatar admin-avatar" aria-label="Admin dashboard">
           <AppIcon name="shield" :size="16" />
@@ -101,6 +101,7 @@ const initials = computed(() => initialsOf(currentAccount.value?.name ?? ''))
       <p class="subbar-left">
         <span class="status-dot" />
         <template v-if="role === 'Admin'">Admin workspace</template>
+        <template v-else-if="store.browserAccount.value">Your cart and saved finds are available on this device.</template>
         <template v-else-if="currentAccount">Hi, {{ currentAccount.name.split(' ')[0] }}! Your next find is right on campus.</template>
         <template v-else>Your next find is right on campus.</template>
       </p>

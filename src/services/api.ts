@@ -147,7 +147,7 @@ function number(value: unknown): number {
   return NaN
 }
 
-interface RequestFeedback {
+export interface RequestFeedback {
   onSlow?: () => void
   signal?: AbortSignal
 }
@@ -759,12 +759,6 @@ export const api = {
       if (error instanceof ApiError && error.status === 403) return null
       throw error
     }
-  },
-  async sessionProfile(token: string, options?: RequestFeedback): Promise<ApiProfile> {
-    const profile = await api.profile(token, options)
-    // A token can still contain a profile after its user row has been deleted.
-    await api.sessionUser(profile.id, token, options)
-    return profile
   },
   async updateProfile(token: string, input: { firstName: string; lastName: string }): Promise<void> {
     await request('/users/profile', { method: 'PATCH', token, body: input, ignoreSuccessBody: true })

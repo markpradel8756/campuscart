@@ -1,6 +1,7 @@
 import { ref, shallowRef } from 'vue'
 import { api, ApiError, apiEnabled } from '../services/api'
-import type { ApiCategory, ApiPayout, ApiProfile, ApiStore } from '../services/api'
+import { browserAccountId, clearBrowserPassword, closeBrowserAccess, syncBrowserAccess } from './browserPassword'
+import type { ApiCategory, ApiPayout, ApiProfile, ApiStore, RequestFeedback } from '../services/api'
 import type {
   Account,
   AppNotification,
@@ -540,6 +541,7 @@ export function getSavedApprovedApplications(): VendorApplication[] {
 
 // Notify open tabs without maintaining a browser-side list of deleted accounts.
 export function notifyAccountDeleted(id: string) {
+  clearBrowserPassword(`api-${id}`)
   try {
     localStorage.setItem(accountDeletedKey, id)
     localStorage.removeItem(accountDeletedKey)
@@ -1036,6 +1038,26 @@ function isInvalidSession(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404)
 }
 
+async function checkSessionUser(profile: ApiProfile, activeToken: string, options?: RequestFeedback) {
+  try {
+    return await api.sessionUser(profile.id, activeToken, options)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      clearBrowserPassword(`api-${profile.id}`)
+      // A newer account may have registered with the same email.
+      if (readApiProfileCache(profile.email)?.id === profile.id) clearApiAccountCacheForEmail(profile.email)
+    }
+    throw error
+  }
+}
+
+export async function sessionProfile(activeToken: string, options?: RequestFeedback): Promise<ApiProfile> {
+  const profile = await api.profile(activeToken, options)
+  // A token can still contain a profile after its user row has been deleted.
+  await checkSessionUser(profile, activeToken, options)
+  return profile
+}
+
 function hasApprovalNotification(notifications: AppNotification[]): boolean {
   return notifications.some((n) => {
     const t = n.text.toLowerCase()
@@ -1074,7 +1096,7 @@ export function refreshAccountStatus(): Promise<void> {
   statusRefresh = (async () => {
     const [profileRes, userRes, storesRes, notifRes] = await Promise.allSettled([
       api.profile(savedToken),
-      api.sessionUser(current.id, savedToken),
+      checkSessionUser(current, savedToken),
       api.listStores(),
       api.getNotifications(savedToken),
     ])
@@ -1406,7 +1428,9 @@ export function checkUnreadMessages(): Promise<void> {
  * Syncs reactive API state immediately when another browser tab updates shared localStorage keys.
  */
 export function syncApiStateFromStorage(key: string | null, newValue?: string | null) {
+  syncBrowserAccess(key)
   if (key === accountDeletedKey) {
+    if (newValue && browserAccountId.value === `api-${newValue}`) closeBrowserAccess()
     if (newValue && apiProfile.value?.id === newValue) setApiSession('', null)
     else if (newValue && apiProfile.value?.isAdmin) void loadAdminData(true)
     return
@@ -1503,7 +1527,7 @@ export function syncApiStateFromStorage(key: string | null, newValue?: string | 
     const nextToken = readPersistentToken()
     if (sessionPersistent && nextToken?.token !== token) {
       setApiSession('', null)
-    } else if (!token && nextToken && !isTabSignedOut()) {
+    } else if (!token && !browserAccountId.value && nextToken && !isTabSignedOut()) {
       token = nextToken.token
       sessionPersistent = true
       sessionExpiresAt = nextToken.expiresAt
@@ -1819,6 +1843,7 @@ export interface SessionPersistOptions {
 }
 
 export function setApiSession(newToken: string, profile: ApiProfile | null, options?: SessionPersistOptions) {
+  closeBrowserAccess()
   const previousToken = token
   if (token !== newToken || !profile?.isAdmin) clearAdminApplications()
   token = newToken
@@ -1916,7 +1941,7 @@ export function restoreApiSession(): Promise<void> | undefined {
   const savedPersistent = sessionPersistent
   const savedExpiresAt = sessionExpiresAt
   sessionStatus.value = 'loading'
-  restoration = api.sessionProfile(savedToken).then(
+  restoration = sessionProfile(savedToken).then(
     (profile) => {
       if (token === savedToken) {
         setApiSession(savedToken, profile, {

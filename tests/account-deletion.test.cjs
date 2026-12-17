@@ -2,12 +2,13 @@ const assert = require('node:assert/strict')
 const path = require('node:path')
 const test = require('node:test')
 const { Script } = require('node:vm')
+const { webcrypto } = require('node:crypto')
 const { buildSync } = require('esbuild')
 
 // Run the real stores and API client in a fresh browser-like context per tab.
 const app = new Script(buildSync({
   stdin: {
-    contents: "export * from './apiState'; export * from './useMarketplace'",
+    contents: "export * from './apiState'; export * from './useMarketplace'; export * from './browserPassword'",
     resolveDir: path.join(__dirname, '../src/composables'),
   },
   define: { 'import.meta.env.VITE_API_URL': '"https://mock.invalid"' },
@@ -67,6 +68,7 @@ function browser() {
     }
     app.runInNewContext({
       module, require, localStorage, sessionStorage, fetch, Headers, AbortController,
+      crypto: webcrypto, btoa, TextEncoder,
       window: { localStorage, addEventListener() {} },
       setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout,
     })
@@ -187,12 +189,16 @@ test('a temporary service outage does not sign the buyer out', async () => {
 test('restoring a saved token checks the user record before showing a signed-in account', async () => {
   const { server, openTab } = browser()
   const first = await openTab(buyer)
+  const id = first.store.savedAccountId(buyer.email)
+  await first.state.saveBrowserPassword(id, 'browser password', new AbortController().signal)
   server.users = [admin, other]
   const reloaded = await openTab(buyer, { sessionStorage: first.sessionStorage })
   assert.ok(reloaded.state.getApiToken())
   await reloaded.state.restoreApiSession()
   assert.equal(reloaded.store.isSignedIn.value, false)
   assert.equal(reloaded.state.getApiToken(), '')
+  assert.equal(reloaded.state.hasBrowserPassword(id), false)
+  assert.equal(reloaded.store.savedAccountId(buyer.email), undefined)
 })
 
 test('an old browser-only password reset session cannot sign in without a token', async () => {
@@ -201,4 +207,61 @@ test('an old browser-only password reset session cannot sign in without a token'
   const { store, state } = await browser().openTab(undefined, { sessionStorage: session })
   await state.restoreApiSession()
   assert.equal(store.isSignedIn.value, false)
+})
+
+test('a browser password opens saved finds without restoring account or admin privileges', async () => {
+  const { openTab } = browser()
+  const { store, state, sessionStorage } = await openTab(admin)
+  store.toggleSaved(1)
+  store.logout()
+  const id = store.savedAccountId(admin.email)
+  assert.equal(id, 'api-1')
+  const { signal } = new AbortController()
+  await state.saveBrowserPassword(id, 'browser password', signal)
+  assert.equal(await state.unlockBrowser(id, 'wrong password', signal), false)
+  assert.equal(store.browserAccount.value, null)
+  assert.equal(await state.unlockBrowser(id, 'browser password', signal), true)
+  assert.equal(store.savedIds.value.includes(1), true)
+  assert.equal(store.browserAccount.value.id, id)
+  assert.equal(store.isSignedIn.value, false)
+  assert.equal(store.isAdmin.value, false)
+  assert.equal(store.currentAccount.value, null)
+  assert.equal(state.getApiToken(), '')
+
+  const reloaded = await openTab(undefined, { sessionStorage })
+  assert.equal(reloaded.store.browserAccount.value.id, id)
+  assert.equal(reloaded.store.isSignedIn.value, false)
+  reloaded.store.logout()
+  assert.equal(reloaded.store.browserAccount.value, null)
+  const afterLogout = await openTab(undefined, { sessionStorage })
+  assert.equal(afterLogout.store.browserAccount.value, null)
+})
+
+test('deletion clears a browser password and ends local access in other tabs', async () => {
+  const { openTab, localStorage } = browser()
+  const local = await openTab(buyer)
+  local.store.logout()
+  const id = local.store.savedAccountId(buyer.email)
+  const { signal } = new AbortController()
+  await local.state.saveBrowserPassword(id, 'browser password', signal)
+  await local.state.unlockBrowser(id, 'browser password', signal)
+  assert.equal(local.store.browserAccount.value.id, id)
+  const online = await openTab(admin)
+  const target = online.store.accounts.value.find(user => user.email === buyer.email)
+  localStorage.events.length = 0
+  assert.equal(await online.store.adminDeleteUser(target), true)
+  localStorage.events.slice().forEach(local.onStorage)
+  assert.equal(local.store.browserAccount.value, null)
+  assert.equal(local.store.savedAccountId(buyer.email), undefined)
+  assert.equal(await local.state.unlockBrowser(id, 'browser password', signal), false)
+})
+
+test('the reset code must match the email and cannot be used for signup', async () => {
+  const { createChallenge, verifyChallenge } = await import('../api/_reset.js')
+  const secret = 'unit-test'
+  const { code, challengeToken } = createChallenge(buyer.email, secret, 'reset')
+  assert.equal(verifyChallenge(buyer.email, code, challengeToken, secret, 'reset').ok, true)
+  assert.equal(verifyChallenge(other.email, code, challengeToken, secret, 'reset').ok, false)
+  assert.equal(verifyChallenge(buyer.email, '000000', challengeToken, secret, 'reset').ok, false)
+  assert.equal(verifyChallenge(buyer.email, code, challengeToken, secret, 'signup').ok, false)
 })

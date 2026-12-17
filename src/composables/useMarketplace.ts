@@ -28,6 +28,7 @@ import { checkProductSafety, type ModerationResult } from '../data/moderation'
 import { STORAGE_KEY, loadState, saveState } from './persistence'
 import { pathFor, safeRedirect } from '../router/paths'
 import { api, ApiError, apiEnabled, encodeSafetyReportReason } from '../services/api'
+import { browserAccountId } from './browserPassword'
 import {
   addLocalSafetyReport,
   adminDataError,
@@ -385,6 +386,17 @@ const currentAccount = computed<Account | null>(() => {
 const isAdmin = computed(() => (!apiEnabled || hasApiToken.value) && currentAccount.value?.isAdmin === true)
 const isSignedIn = computed(() => currentAccount.value !== null)
 const isGuest = computed(() => !isSignedIn.value)
+const browserAccount = computed(() => {
+  if (!browserAccountId.value || hasApiToken.value || isSignedIn.value) return null
+  return db.accounts.find((a) => a.id === browserAccountId.value) ?? null
+})
+
+function savedAccountId(email: string): string | undefined {
+  const profile = readApiProfileCache(email)
+  if (!profile || profile.email !== normalizeEmail(email)) return
+  return db.accounts.find((a) => a.id === `api-${profile.id}` && normalizeEmail(a.email) === profile.email)?.id
+}
+
 const isApprovedSeller = computed(() =>
   currentAccount.value?.sellerStatus === 'approved' || myApplication.value?.status === 'Approved',
 )
@@ -398,6 +410,10 @@ const storeName = computed(() => currentAccount.value?.storeName ?? '')
 const EMPTY_USER: UserData = { cart: [], saved: [], messages: [], notifications: [] }
 const userData = computed<UserData>(() => {
   const acc = currentAccount.value
+  if (browserAccount.value) {
+    const local = db.userData[browserAccount.value.id]
+    if (local) return { ...EMPTY_USER, cart: local.cart, saved: local.saved }
+  }
   if (!acc) return EMPTY_USER
   if (!db.userData[acc.id]) db.userData[acc.id] = createUserData()
   return db.userData[acc.id]
@@ -639,6 +655,7 @@ function openProduct(product: Product) {
 // ── Authentication ───────────────────────────────────────────
 function requireAuth(intent: PendingIntent): boolean {
   if (isSignedIn.value) return true
+  if (browserAccount.value && (intent.type === 'add-to-cart' || intent.type === 'save')) return true
   pendingIntent.value = intent
   push({ name: 'login', query: { redirect: route.value?.fullPath ?? '/' } })
   return false
@@ -672,6 +689,13 @@ async function finishAuth(message: string, redirect: unknown) {
 
 function finishApiLogin(name: string, redirect?: unknown) {
   void finishAuth(`Welcome back, ${name.split(' ')[0]}!`, redirect)
+}
+
+function finishBrowserLogin(redirect?: unknown) {
+  const intent = pendingIntent.value
+  if (intent && intent.type !== 'add-to-cart' && intent.type !== 'save') pendingIntent.value = null
+  const destination = redirect === '/cart' || intent ? redirect : '/'
+  void finishAuth('Your cart and saved finds are open in this browser.', destination)
 }
 
 function logout() {
@@ -1963,6 +1987,7 @@ export function useMarketplace() {
     pendingOrders, completedOrders, lowStockProducts, myProducts, myOrders, storeOrders, visibleOrders,
     loadCatalog, loadAdminApplications, loadAdminData, loadBuyerData, loadSellerData, refreshAccountStatus,
     showToast, dismissToast, navigate, goBack, authLocation, explore, scrollToBrowse, setSellerMode, openProduct, requireAuth,
+    browserAccount, savedAccountId, finishBrowserLogin,
     finishApiLogin, logout, deleteCurrentAccount, adminDeleteUser, isEmailAlreadyRegistered, updateAccount, toggleSaved, resetFilters, showAllProducts, addToCart,
     buyNow, updateCartQty, removeFromCart, placeOrder, setOrderStatus, confirmOrder, isOrderItemReviewed, getUnreviewedItems, isOrderFullyReviewed, getReviewableOrderForProduct, submitReview, openModal, closeModal, submitApplication,
     cancelApplication, decideApplication, saveProduct, deleteProduct, addReport, setReportStatus, logSafetyViolation, setSafetyReportStatus, isSellerSuspended, suspendSellerAccount, unsuspendSellerAccount, sendMessage, markNotificationRead, markAllRead,

@@ -15,18 +15,20 @@ The project's `.env` defines the public `VITE_API_URL` pointing to the CampusCar
 | `GET /users` | Registered accounts for the admin dashboard |
 | `GET /users/:id` | Checks whether the signed-in account still exists |
 | `DELETE /users/:id` | Deletes the account if the API authorizes the request |
-| `POST /api/auth/send-reset-code` | Sends a 6-digit signup verification code via Gmail SMTP |
-| `POST /api/auth/verify-reset-code` | Verifies the signup code on the server |
+| `POST /api/auth/send-reset-code` | Emails a 6-digit code for signup or a browser password reset |
+| `POST /api/auth/verify-reset-code` | Verifies the code for the requested email and purpose |
 
 ## Account deletion and recovery
 
 When deletion succeeds, CampusCart signs out matching tabs in the same browser. Other devices check the account during session restoration and live sync. The API must reject deleted users' tokens on protected endpoints, including when user directory access is restricted. If the server rejects deletion, the admin sees an error and CampusCart keeps the account and listings intact.
 
-Email verification alone cannot change the API password. Until the account service supports password resets, the recovery page directs users to the administrator. Passwords saved only in the browser by older versions no longer grant access.
+**Forgot password?** restores access to the cart and saved finds on a browser where you previously signed in. Verify the emailed code, choose a browser password, then sign in with **Use my browser password** selected. The browser saves a salted password hash and remembers access for the current tab. Clearing site data removes this local access.
 
-Run `npm test` to check these session and deletion flows with simulated API responses.
+The external account password stays unchanged. Uncheck **Use my browser password** and enter your account password for checkout, messages, profile settings, and seller or admin tools. The API integration has no password reset endpoint. A local password cannot start a server session.
 
-## Signup email setup (Vercel / local)
+Run `npm test` to check the recovery, session and deletion flows with simulated API responses.
+
+## Email setup (Vercel / local)
 
 Set these server-side environment variables in Vercel (or `.env.local` for local development):
 
