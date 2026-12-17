@@ -1105,6 +1105,12 @@ export function refreshAccountStatus(): Promise<void> {
   if (statusRefresh) return statusRefresh
 
   const savedToken = activeToken
+  const currentNumId = Number(current.id)
+  if (isUserRemoved(Number.isSafeInteger(currentNumId) ? currentNumId : undefined, current.email)) {
+    setApiSession('', null)
+    return Promise.resolve()
+  }
+
   statusRefresh = (async () => {
     const [profileRes, userRes, storesRes, notifRes] = await Promise.allSettled([
       api.profile(savedToken),
@@ -1114,6 +1120,16 @@ export function refreshAccountStatus(): Promise<void> {
     ])
 
     if (token !== savedToken || !apiProfile.value) return
+
+    const isDeletedOrUnauthorized = (res: PromiseSettledResult<unknown>) =>
+      res.status === 'rejected' &&
+      res.reason instanceof ApiError &&
+      (res.reason.status === 401 || res.reason.status === 404)
+
+    if (isDeletedOrUnauthorized(profileRes) || isDeletedOrUnauthorized(userRes)) {
+      setApiSession('', null)
+      return
+    }
 
     const freshProfile = profileRes.status === 'fulfilled' ? profileRes.value : null
     const dbUser = userRes.status === 'fulfilled' ? userRes.value : null
@@ -1480,6 +1496,12 @@ export function syncApiStateFromStorage(key: string | null) {
     }
     if (apiApplications.value.length) {
       apiApplications.value = apiApplications.value.filter((app) => !isUserRemoved(undefined, app.email))
+    }
+    if (apiProfile.value) {
+      const currentNumId = Number(apiProfile.value.id)
+      if (isUserRemoved(Number.isSafeInteger(currentNumId) ? currentNumId : undefined, apiProfile.value.email)) {
+        setApiSession('', null)
+      }
     }
   }
 
@@ -2108,7 +2130,7 @@ export function restoreApiSession(): Promise<void> | undefined {
     },
     (error: unknown) => {
       if (token !== savedToken) return
-      if (error instanceof ApiError && error.status === 401) setApiSession('', null)
+      if (error instanceof ApiError && (error.status === 401 || error.status === 404)) setApiSession('', null)
       else sessionStatus.value = 'error'
     },
   ).finally(() => { restoration = undefined })
