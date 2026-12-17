@@ -43,9 +43,18 @@ const sidebarCounts = computed<Partial<Record<Page, number>>>(() =>
 const activePage = computed(() => currentPage.value as Page)
 
 function onStorageEvent(event: StorageEvent) {
-  syncApiStateFromStorage(event.key)
+  syncApiStateFromStorage(event.key, event.newValue)
   syncLocalStateFromStorage(event.key)
 }
+
+watch(store.isSignedIn, (signedIn) => {
+  if (signedIn) return
+  store.closeModal()
+  mobileMenuOpen.value = false
+  store.filters.savedOnly = false
+  const { access } = router.currentRoute.value.meta
+  if (access === 'buyer' || access === 'seller' || access === 'admin') void router.replace('/')
+})
 
 async function pollLiveAppData() {
   if (!store.apiEnabled) return
@@ -67,7 +76,7 @@ async function pollLiveAppData() {
     await Promise.allSettled([
       loadAdminData(true, true),
       loadAdminApplications(true, true),
-      ...(page === 'orders' ? [loadBuyerData()] : []),
+      page === 'orders' ? loadBuyerData() : refreshAccountStatus(),
     ])
     return
   }

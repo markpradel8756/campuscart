@@ -86,7 +86,7 @@ async function confirmDeleteAccount() {
   if (!canConfirmDelete.value || deleting.value) return
   deleting.value = true
   try {
-    await store.deleteCurrentAccount()
+    if (!(await store.deleteCurrentAccount())) return
     deleteModalOpen.value = false
     deleteConfirmText.value = ''
   } finally {

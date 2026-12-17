@@ -157,6 +157,7 @@ interface RequestOptions extends RequestFeedback {
   body?: object
   token?: string
   ignoreSuccessBody?: boolean
+  allowEmpty?: boolean
 }
 
 async function request(path: string, options: RequestOptions = {}): Promise<unknown> {
@@ -177,6 +178,7 @@ async function request(path: string, options: RequestOptions = {}): Promise<unkn
       method: options.method ?? (options.body ? 'POST' : 'GET'),
       body: options.body ? JSON.stringify(options.body) : undefined,
       credentials: 'omit',
+      cache: options.token ? 'no-store' : 'default',
       redirect: 'error',
       headers,
       signal: controller.signal,
@@ -186,9 +188,8 @@ async function request(path: string, options: RequestOptions = {}): Promise<unkn
     }
     if (response.ok && options.ignoreSuccessBody) return
     const isJson = response.headers.get('content-type')?.includes('application/json')
-    const payload: unknown = isJson ? await response.json() : undefined
     if (!response.ok) {
-      const error = record(payload)
+      const error = isJson ? record(await response.json().catch(() => null)) : null
       const details = error?.message ?? error?.error
       const message = Array.isArray(details) ? details.map(string).filter(Boolean).join(' ') : string(details)
       throw new ApiError(
@@ -196,8 +197,16 @@ async function request(path: string, options: RequestOptions = {}): Promise<unkn
         response.status,
       )
     }
+    const body = options.allowEmpty ? await response.text() : undefined
+    if (body !== undefined && !body.trim()) return null
     if (!isJson) throw new ApiError('CampusCart returned an unexpected response. Please try again.')
-    return record(payload)?.data ?? payload
+    const payload: unknown = body === undefined ? await response.json() : JSON.parse(body)
+    const wrapper = record(payload)
+    if (options.method === 'DELETE' && (wrapper?.success === false || wrapper?.deleted === false)) {
+      throw new ApiError(string(wrapper.message) || 'The server rejected the deletion.')
+    }
+    if (options.allowEmpty && wrapper?.data === null) return null
+    return wrapper?.data ?? payload
   } catch (error) {
     if (error instanceof ApiError) throw error
     if (options.signal?.aborted) throw error
@@ -697,7 +706,8 @@ export const api = {
     await request('/auth/register', { ...options, body: { ...input, email, studentNumber }, ignoreSuccessBody: true })
   },
   async profile(token: string, options?: RequestFeedback): Promise<ApiProfile> {
-    const payload = record(await request('/auth/profile', { ...options, token }))
+    const payload = record(await request('/auth/profile', { ...options, token, allowEmpty: true }))
+    if (!payload || payload.user === null) throw new ApiError('This session is no longer valid.', 401)
     const user = record(payload?.user) ?? payload
     const id = user?.id ?? user?.userId ?? user?.sub
     const email = string(user?.email)
@@ -733,9 +743,28 @@ export const api = {
     }
   },
   async getUser(id: string, token: string, options?: RequestFeedback): Promise<Account | null> {
-    const payload = await request(`/users/${encodeURIComponent(id)}`, { ...options, token })
-    const user = record(payload)?.user ?? payload
-    return userFromApi(user)
+    const payload = await request(`/users/${encodeURIComponent(id)}`, { ...options, token, allowEmpty: true })
+    if (payload === null || record(payload)?.user === null) return null
+    const user = userFromApi(record(payload)?.user ?? payload)
+    if (!user) throw new ApiError('The API returned an unexpected user record.')
+    return user
+  },
+  async sessionUser(id: string, token: string, options?: RequestFeedback): Promise<Account | null> {
+    try {
+      const user = await api.getUser(id, token, options)
+      if (!user || user.id !== `api-${id}`) throw new ApiError('This account is no longer available.', 404)
+      return user
+    } catch (error) {
+      // Some roles can read their own profile but cannot access the user directory.
+      if (error instanceof ApiError && error.status === 403) return null
+      throw error
+    }
+  },
+  async sessionProfile(token: string, options?: RequestFeedback): Promise<ApiProfile> {
+    const profile = await api.profile(token, options)
+    // A token can still contain a profile after its user row has been deleted.
+    await api.sessionUser(profile.id, token, options)
+    return profile
   },
   async updateProfile(token: string, input: { firstName: string; lastName: string }): Promise<void> {
     await request('/users/profile', { method: 'PATCH', token, body: input, ignoreSuccessBody: true })
@@ -747,12 +776,16 @@ export const api = {
       .filter((u): u is Account => u !== null)
   },
   async deleteUser(id: string, token: string, options?: RequestFeedback): Promise<void> {
-    await request(`/users/${encodeURIComponent(id)}`, {
+    const result = await request(`/users/${encodeURIComponent(id)}`, {
       ...options,
       method: 'DELETE',
       token,
-      ignoreSuccessBody: true,
+      allowEmpty: true,
     })
+    const response = record(result)
+    if (result === false || response?.success === false || response?.deleted === false) {
+      throw new ApiError(string(response?.message) || 'The server did not delete the account.')
+    }
   },
   async applySeller(token: string, reason: string): Promise<number> {
     const application = record(await request('/stores/apply', { method: 'POST', token, body: { reason } }))
@@ -1122,11 +1155,5 @@ export const api = {
   ): Promise<void> {
     const payload = await requestAppApi('/api/auth/verify-reset-code', { email, code, challengeToken, purpose }, options)
     if (payload.verified !== true) throw new ApiError('Verification failed. Please try again.')
-  },
-  sendPasswordResetCode(email: string, options?: RequestFeedback) {
-    return api.sendVerificationCode(email, 'reset', options)
-  },
-  verifyPasswordResetCode(email: string, code: string, challengeToken: string, options?: RequestFeedback) {
-    return api.verifyEmailCode(email, code, challengeToken, 'reset', options)
   },
 }

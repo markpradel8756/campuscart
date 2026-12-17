@@ -12,10 +12,21 @@ The project's `.env` defines the public `VITE_API_URL` pointing to the CampusCar
 | `POST /auth/login` | Email and password sign-in |
 | `POST /auth/register` | Account creation using first name, last name, Student ID, email, and password |
 | `GET /auth/profile` | Bearer-token verification and account details |
-| `POST /api/auth/send-reset-code` | Sends a 6-digit password reset verification code via Gmail SMTP |
-| `POST /api/auth/verify-reset-code` | Verifies the 6-digit reset code on the server |
+| `GET /users` | Registered accounts for the admin dashboard |
+| `GET /users/:id` | Checks whether the signed-in account still exists |
+| `DELETE /users/:id` | Deletes the account if the API authorizes the request |
+| `POST /api/auth/send-reset-code` | Sends a 6-digit signup verification code via Gmail SMTP |
+| `POST /api/auth/verify-reset-code` | Verifies the signup code on the server |
 
-## Password reset email setup (Vercel / local)
+## Account deletion and recovery
+
+When deletion succeeds, CampusCart signs out matching tabs in the same browser. Other devices check the account during session restoration and live sync. The API must reject deleted users' tokens on protected endpoints, including when user directory access is restricted. If the server rejects deletion, the admin sees an error and CampusCart keeps the account and listings intact.
+
+Email verification alone cannot change the API password. Until the account service supports password resets, the recovery page directs users to the administrator. Passwords saved only in the browser by older versions no longer grant access.
+
+Run `npm test` to check these session and deletion flows with simulated API responses.
+
+## Signup email setup (Vercel / local)
 
 Set these server-side environment variables in Vercel (or `.env.local` for local development):
 

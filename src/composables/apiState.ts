@@ -61,7 +61,7 @@ const rejectedAppsKey = 'campuscart-rejected-applications'
 const approvedAppsKey = 'campuscart-approved-applications'
 const productImagesKey = 'campuscart-product-images'
 const productUpdatesKey = 'campuscart-product-updates'
-const removedUsersKey = 'campuscart-removed-users'
+const accountDeletedKey = 'campuscart-account-deleted'
 const orderUpdatesKey = 'campuscart-order-updates'
 const safetyReportsKey = 'campuscart-safety-reports'
 const safetyStatusesKey = 'campuscart-safety-report-statuses'
@@ -535,58 +535,17 @@ export function clearApprovedApplication(email: string) {
 
 export function getSavedApprovedApplications(): VendorApplication[] {
   void approvedAppsVersion.value
-  return Object.values(readApprovedAppsMap()).filter((app) => !isUserRemoved(undefined, app.email))
+  return Object.values(readApprovedAppsMap())
 }
 
-interface RemovedUsersStore {
-  ids: number[]
-  emails: string[]
-}
-
-function readRemovedUsers(): RemovedUsersStore {
+// Notify open tabs without maintaining a browser-side list of deleted accounts.
+export function notifyAccountDeleted(id: string) {
   try {
-    const raw = localStorage.getItem(removedUsersKey)
-    if (!raw) return { ids: [], emails: [] }
-    const parsed = JSON.parse(raw) as Partial<RemovedUsersStore>
-    const ids = Array.isArray(parsed.ids) ? parsed.ids.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n)) : []
-    const emails = Array.isArray(parsed.emails) ? parsed.emails.filter((e): e is string => typeof e === 'string').map((e) => e.trim().toLowerCase()) : []
-    return { ids, emails }
+    localStorage.setItem(accountDeletedKey, id)
+    localStorage.removeItem(accountDeletedKey)
   } catch {
-    return { ids: [], emails: [] }
+    // Tabs without storage access still check the API during live sync.
   }
-}
-
-function writeRemovedUsers(store: RemovedUsersStore) {
-  try {
-    localStorage.setItem(removedUsersKey, JSON.stringify(store))
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-export function recordRemovedUser(apiId: number | undefined, email: string) {
-  const store = readRemovedUsers()
-  if (apiId && Number.isSafeInteger(apiId) && !store.ids.includes(apiId)) store.ids.push(apiId)
-  const normalized = email.trim().toLowerCase()
-  if (normalized && !store.emails.includes(normalized)) store.emails.push(normalized)
-  writeRemovedUsers(store)
-  if (normalized) clearApprovedApplication(normalized)
-}
-
-export function clearRemovedUser(email: string, apiId?: number) {
-  const store = readRemovedUsers()
-  const normalized = email.trim().toLowerCase()
-  const nextIds = apiId ? store.ids.filter((id) => id !== apiId) : store.ids
-  const nextEmails = normalized ? store.emails.filter((e) => e !== normalized) : store.emails
-  if (nextIds.length !== store.ids.length || nextEmails.length !== store.emails.length) {
-    writeRemovedUsers({ ids: nextIds, emails: nextEmails })
-  }
-}
-
-export function isUserRemoved(apiId: number | undefined, email: string): boolean {
-  const store = readRemovedUsers()
-  const normalized = email.trim().toLowerCase()
-  return Boolean((apiId && store.ids.includes(apiId)) || (normalized && store.emails.includes(normalized)))
 }
 
 function readRejectedStore(): RejectedApplicationsStore {
@@ -938,7 +897,7 @@ export function loadAdminApplications(force = false, silent = false): Promise<vo
 
   const run = (async () => {
     try {
-      const applications = (await api.listApplications(activeToken)).filter((app) => !isUserRemoved(undefined, app.email))
+      const applications = await api.listApplications(activeToken)
       if (requestId !== applicationsRequestId || activeToken !== getApiToken()) return
       const latestIdByEmail = new Map<string, number>()
       for (const app of applications) {
@@ -985,6 +944,7 @@ export function loadAdminApplications(force = false, silent = false): Promise<vo
 }
 
 let adminDataInFlight: Promise<void> | undefined
+let adminRequestId = 0
 
 export function loadAdminData(force = false, silent = false): Promise<void> {
   const activeToken = getApiToken()
@@ -993,6 +953,7 @@ export function loadAdminData(force = false, silent = false): Promise<void> {
   if (!force && adminDataStatus.value === 'loading') return Promise.resolve()
   if (silent && adminDataInFlight) return adminDataInFlight
 
+  const requestId = ++adminRequestId
   const hadData = apiUsers.value.length > 0 || adminDataStatus.value === 'ready'
   if (!silent) {
     adminDataStatus.value = 'loading'
@@ -1008,10 +969,10 @@ export function loadAdminData(force = false, silent = false): Promise<void> {
         api.listProducts(),
       ])
 
-      if (activeToken !== getApiToken()) return
+      if (requestId !== adminRequestId || activeToken !== getApiToken()) return
 
       const errors: string[] = []
-      if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value.filter((u) => !isUserRemoved(u.apiId, u.email))
+      if (usersRes.status === 'fulfilled') apiUsers.value = usersRes.value
       else errors.push(usersRes.reason instanceof Error ? usersRes.reason.message : 'Could not load users.')
 
       if (reportsRes.status === 'fulfilled') {
@@ -1055,6 +1016,7 @@ export function loadAdminData(force = false, silent = false): Promise<void> {
         adminDataStatus.value = errors.length && !apiUsers.value.length ? 'error' : 'ready'
       }
     } catch (error) {
+      if (requestId !== adminRequestId || activeToken !== getApiToken()) return
       if (!silent || !hadData) {
         adminDataError.value = error instanceof Error ? error.message : 'Could not load admin data.'
         adminDataStatus.value = 'error'
@@ -1069,6 +1031,10 @@ export function loadAdminData(force = false, silent = false): Promise<void> {
 }
 
 let statusRefresh: Promise<void> | undefined
+
+function isInvalidSession(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404)
+}
 
 function hasApprovalNotification(notifications: AppNotification[]): boolean {
   return notifications.some((n) => {
@@ -1105,28 +1071,21 @@ export function refreshAccountStatus(): Promise<void> {
   if (statusRefresh) return statusRefresh
 
   const savedToken = activeToken
-  const currentNumId = Number(current.id)
-  if (isUserRemoved(Number.isSafeInteger(currentNumId) ? currentNumId : undefined, current.email)) {
-    setApiSession('', null)
-    return Promise.resolve()
-  }
-
   statusRefresh = (async () => {
     const [profileRes, userRes, storesRes, notifRes] = await Promise.allSettled([
       api.profile(savedToken),
-      /^\d+$/.test(current.id) ? api.getUser(current.id, savedToken) : Promise.resolve(null),
+      api.sessionUser(current.id, savedToken),
       api.listStores(),
       api.getNotifications(savedToken),
     ])
 
     if (token !== savedToken || !apiProfile.value) return
 
-    const isDeletedOrUnauthorized = (res: PromiseSettledResult<unknown>) =>
-      res.status === 'rejected' &&
-      res.reason instanceof ApiError &&
-      (res.reason.status === 401 || res.reason.status === 404)
-
-    if (isDeletedOrUnauthorized(profileRes) || isDeletedOrUnauthorized(userRes)) {
+    if (
+      (profileRes.status === 'rejected' && isInvalidSession(profileRes.reason)) ||
+      (profileRes.status === 'fulfilled' && profileRes.value.id !== current.id) ||
+      (userRes.status === 'rejected' && isInvalidSession(userRes.reason))
+    ) {
       setApiSession('', null)
       return
     }
@@ -1446,7 +1405,13 @@ export function checkUnreadMessages(): Promise<void> {
 /**
  * Syncs reactive API state immediately when another browser tab updates shared localStorage keys.
  */
-export function syncApiStateFromStorage(key: string | null) {
+export function syncApiStateFromStorage(key: string | null, newValue?: string | null) {
+  if (key === accountDeletedKey) {
+    if (newValue && apiProfile.value?.id === newValue) setApiSession('', null)
+    else if (newValue && apiProfile.value?.isAdmin) void loadAdminData(true)
+    return
+  }
+
   if (key === null || key === rejectedAppsKey) {
     rejectedAppsVersion.value++
     if (apiApplications.value.length) {
@@ -1488,21 +1453,6 @@ export function syncApiStateFromStorage(key: string | null) {
     if (apiMyProducts.value.length) apiMyProducts.value = mergeProductImages(apiMyProducts.value)
     if (apiMyOrders.value.length) apiMyOrders.value = mergeOrderOverrides(apiMyOrders.value)
     if (apiStoreOrders.value.length) apiStoreOrders.value = mergeOrderOverrides(apiStoreOrders.value)
-  }
-
-  if (key === null || key === removedUsersKey) {
-    if (apiUsers.value.length) {
-      apiUsers.value = apiUsers.value.filter((u) => !isUserRemoved(u.apiId, u.email))
-    }
-    if (apiApplications.value.length) {
-      apiApplications.value = apiApplications.value.filter((app) => !isUserRemoved(undefined, app.email))
-    }
-    if (apiProfile.value) {
-      const currentNumId = Number(apiProfile.value.id)
-      if (isUserRemoved(Number.isSafeInteger(currentNumId) ? currentNumId : undefined, apiProfile.value.email)) {
-        setApiSession('', null)
-      }
-    }
   }
 
   if (key === null || key === safetyReportsKey || key === safetyStatusesKey) {
@@ -1549,31 +1499,24 @@ export function syncApiStateFromStorage(key: string | null) {
       }
     }
   }
-  if (key === null || key === persistentTokenKey || key === persistentLocalSessionKey) {
+  if (key === null || key === persistentTokenKey) {
     const nextToken = readPersistentToken()
-    const nextLocal = readPersistentLocalSession()
-    if (sessionPersistent && !nextToken && !nextLocal) {
+    if (sessionPersistent && nextToken?.token !== token) {
       setApiSession('', null)
-    } else if (!token && !apiProfile.value) {
-      if (nextToken) {
-        token = nextToken.token
-        sessionPersistent = true
-        sessionExpiresAt = nextToken.expiresAt
-        hasApiToken.value = true
-        sessionStatus.value = 'idle'
-        void restoreApiSession()
-      } else if (nextLocal) {
-        sessionPersistent = true
-        sessionExpiresAt = nextLocal.expiresAt
-        apiProfile.value = { ...nextLocal.profile, college: readApiCollege(nextLocal.profile.email) }
-        sessionStatus.value = 'ready'
-      }
+    } else if (!token && nextToken && !isTabSignedOut()) {
+      token = nextToken.token
+      sessionPersistent = true
+      sessionExpiresAt = nextToken.expiresAt
+      hasApiToken.value = true
+      sessionStatus.value = 'idle'
+      void restoreApiSession()
     }
   }
 }
 
 const REMEMBER_SESSION_MS = 7 * 24 * 60 * 60 * 1000
 const tokenKey = 'campuscart-api-token'
+const signedOutKey = 'campuscart-api-signed-out'
 const localSessionKey = 'campuscart-api-local-session'
 const persistentTokenKey = 'campuscart-api-token-persistent'
 const persistentLocalSessionKey = 'campuscart-api-local-session-persistent'
@@ -1694,115 +1637,39 @@ export function readApiProfileCache(email: string): ApiProfile | null {
   }
 }
 
-async function hashPassword(email: string, password: string): Promise<string> {
-  const input = `${normalizeEmail(email)}:${password}`
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const bytes = new TextEncoder().encode(input)
-    const digest = await crypto.subtle.digest('SHA-256', bytes)
-    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
-  }
-  let h1 = 0xdeadbeef
-  let h2 = 0x41c6ce57
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charCodeAt(i)
-    h1 = Math.imul(h1 ^ ch, 2654435761)
-    h2 = Math.imul(h2 ^ ch, 1597334677)
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
-  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`
-}
-
-export async function saveApiPasswordReset(email: string, newPassword: string): Promise<boolean> {
-  try {
-    const hash = await hashPassword(email, newPassword)
-    localStorage.setItem(resetKey(email), hash)
-    return true
-  } catch {
-    return false
-  }
-}
-
-export function clearApiPasswordReset(email: string) {
-  try {
-    localStorage.removeItem(resetKey(email))
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-export function hasApiPasswordReset(email: string): boolean {
-  try {
-    return localStorage.getItem(resetKey(email)) !== null
-  } catch {
-    return false
-  }
-}
-
-export async function verifyApiPasswordReset(email: string, password: string): Promise<ApiProfile | null> {
-  try {
-    const saved = localStorage.getItem(resetKey(email))
-    if (!saved) return null
-    const hash = await hashPassword(email, password)
-    if (hash !== saved) return null
-    const normalized = normalizeEmail(email)
-    const cached = readApiProfileCache(normalized)
-    if (cached) return cached
-    return {
-      id: `local-${normalized}`,
-      name: normalized.split('@')[0] || normalized,
-      email: normalized,
-      studentNumber: '',
-      isAdmin: false,
-    }
-  } catch {
-    return null
-  }
-}
-
 interface StoredTokenSession {
   token: string
   persistent: boolean
   expiresAt: number | null
 }
 
-interface StoredLocalSession {
-  profile: ApiProfile
-  persistent: boolean
-  expiresAt: number | null
-}
-
-function parseProfileObject(parsed: Partial<ApiProfile> | null | undefined): ApiProfile | null {
-  if (!parsed || typeof parsed.email !== 'string' || !parsed.email.trim()) return null
-  const sellerStatus = asSellerStatus(parsed.sellerStatus) ?? (parsed.isSeller === true ? 'approved' : undefined)
-  return {
-    id: typeof parsed.id === 'string' && parsed.id ? parsed.id : `local-${normalizeEmail(parsed.email)}`,
-    name: typeof parsed.name === 'string' && parsed.name ? parsed.name : parsed.email,
-    email: normalizeEmail(parsed.email),
-    studentNumber: typeof parsed.studentNumber === 'string' ? parsed.studentNumber : '',
-    isAdmin: parsed.isAdmin === true,
-    isSeller: parsed.isSeller === true || sellerStatus === 'approved',
-    sellerStatus,
-    storeName: typeof parsed.storeName === 'string' ? parsed.storeName : undefined,
-    storeId: typeof parsed.storeId === 'number' ? parsed.storeId : undefined,
-  }
-}
-
-function clearPersistentSessions() {
+function clearPersistentToken(previousToken: string) {
   try {
-    localStorage.removeItem(persistentTokenKey)
-    localStorage.removeItem(persistentLocalSessionKey)
+    if (previousToken && readPersistentToken()?.token === previousToken) {
+      localStorage.removeItem(persistentTokenKey)
+    }
   } catch {
     // Ignore storage errors.
   }
 }
 
-function clearTabSessions() {
+function clearTabSessions(signedOut: boolean) {
   try {
     sessionStorage.removeItem(tokenKey)
     sessionStorage.removeItem(localSessionKey)
+    // A deleted user's tab must not switch to another tab's remembered account on reload.
+    if (signedOut) sessionStorage.setItem(signedOutKey, '1')
+    else sessionStorage.removeItem(signedOutKey)
   } catch {
     // Ignore storage errors.
+  }
+}
+
+function isTabSignedOut(): boolean {
+  try {
+    return sessionStorage.getItem(signedOutKey) === '1'
+  } catch {
+    return false
   }
 }
 
@@ -1839,67 +1706,33 @@ function readTokenSession(): StoredTokenSession {
   } catch {
     // Ignore storage errors.
   }
-  return readPersistentToken() ?? { token: '', persistent: false, expiresAt: null }
+  const remembered = isTabSignedOut() ? null : readPersistentToken()
+  return remembered ?? { token: '', persistent: false, expiresAt: null }
 }
 
-function readPersistentLocalSession(): StoredLocalSession | null {
-  try {
-    const raw = localStorage.getItem(persistentLocalSessionKey)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { profile?: Partial<ApiProfile>; expiresAt?: unknown }
-    const profile = parseProfileObject(parsed?.profile)
-    if (
-      profile &&
-      typeof parsed?.expiresAt === 'number' &&
-      Number.isFinite(parsed.expiresAt) &&
-      parsed.expiresAt > Date.now()
-    ) {
-      return { profile, persistent: true, expiresAt: parsed.expiresAt }
-    }
-    localStorage.removeItem(persistentLocalSessionKey)
-    return null
-  } catch {
-    try {
-      localStorage.removeItem(persistentLocalSessionKey)
-    } catch {
-      // Ignore storage errors.
-    }
-    return null
+// Older builds could open a session using a cached profile alone.
+try {
+  sessionStorage.removeItem(localSessionKey)
+  localStorage.removeItem(persistentLocalSessionKey)
+  localStorage.removeItem('campuscart-removed-users')
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i)
+    if (key?.startsWith('campuscart-api-reset:')) localStorage.removeItem(key)
   }
-}
-
-function readLocalSession(): StoredLocalSession | null {
-  try {
-    const raw = sessionStorage.getItem(localSessionKey)
-    if (raw) {
-      const profile = parseProfileObject(JSON.parse(raw) as Partial<ApiProfile>)
-      if (profile) return { profile, persistent: false, expiresAt: null }
-    }
-  } catch {
-    // Ignore storage errors.
-  }
-  return readPersistentLocalSession()
+} catch {
+  // Legacy storage is never used for sign-in, even if cleanup fails.
 }
 
 const initialTokenSession = apiEnabled
   ? readTokenSession()
   : { token: '', persistent: false, expiresAt: null as number | null }
-const initialLocalSession = apiEnabled && !initialTokenSession.token ? readLocalSession() : null
 
 let token = initialTokenSession.token
-let sessionPersistent = initialTokenSession.token
-  ? initialTokenSession.persistent
-  : Boolean(initialLocalSession?.persistent)
-let sessionExpiresAt: number | null = initialTokenSession.token
-  ? initialTokenSession.expiresAt
-  : initialLocalSession?.expiresAt ?? null
+let sessionPersistent = initialTokenSession.persistent
+let sessionExpiresAt = initialTokenSession.expiresAt
 
 export const hasApiToken = ref(Boolean(token))
-export const apiProfile = shallowRef<(ApiProfile & { college?: College }) | null>(
-  initialLocalSession
-    ? { ...initialLocalSession.profile, college: readApiCollege(initialLocalSession.profile.email) }
-    : null,
-)
+export const apiProfile = shallowRef<(ApiProfile & { college?: College }) | null>(null)
 export const sessionStatus = ref<'idle' | 'loading' | 'ready' | 'error'>(token ? 'idle' : 'ready')
 let restoration: Promise<void> | undefined
 
@@ -1959,9 +1792,8 @@ export function clearRegisteredEmail(email: string) {
 
 export function isEmailRegisteredLocally(email: string): boolean {
   const normalized = normalizeEmail(email)
-  if (!normalized || isUserRemoved(undefined, normalized)) return false
+  if (!normalized) return false
   if (readRegisteredEmails().includes(normalized)) return true
-  if (hasApiPasswordReset(normalized)) return true
   if (readApiProfileCache(normalized)) return true
   return false
 }
@@ -1981,17 +1813,13 @@ export function clearApiAccountCacheForEmail(email: string) {
   clearApprovedApplication(email)
 }
 
-export function purgeApiAccountCache(email: string) {
-  clearApiAccountCacheForEmail(email)
-  setApiSession('', null)
-}
-
 export interface SessionPersistOptions {
   remember?: boolean
   expiresAt?: number
 }
 
 export function setApiSession(newToken: string, profile: ApiProfile | null, options?: SessionPersistOptions) {
+  const previousToken = token
   if (token !== newToken || !profile?.isAdmin) clearAdminApplications()
   token = newToken
   hasApiToken.value = Boolean(newToken)
@@ -2014,8 +1842,8 @@ export function setApiSession(newToken: string, profile: ApiProfile | null, opti
     unreadMessageCount.value = 0
     adminDataStatus.value = 'idle'
     adminDataError.value = ''
-    clearTabSessions()
-    clearPersistentSessions()
+    clearTabSessions(true)
+    clearPersistentToken(previousToken)
     return
   }
 
@@ -2056,13 +1884,11 @@ export function setApiSession(newToken: string, profile: ApiProfile | null, opti
   sessionStatus.value = 'ready'
 
   try {
+    clearTabSessions(false)
     if (remember && expiresAt) {
-      clearTabSessions()
-      localStorage.removeItem(persistentLocalSessionKey)
       localStorage.setItem(persistentTokenKey, JSON.stringify({ token: newToken, expiresAt }))
     } else {
-      clearPersistentSessions()
-      sessionStorage.removeItem(localSessionKey)
+      clearPersistentToken(previousToken)
       sessionStorage.setItem(tokenKey, newToken)
     }
   } catch {
@@ -2073,35 +1899,6 @@ export function setApiSession(newToken: string, profile: ApiProfile | null, opti
   void checkUnreadMessages()
   if (resolvedProfile.isAdmin) void loadAdminData(true)
   if (resolvedProfile.isSeller) void loadSellerData()
-}
-
-export function setLocalApiSession(profile: ApiProfile, options?: SessionPersistOptions) {
-  clearAdminApplications()
-  token = ''
-  hasApiToken.value = false
-
-  const remember = options?.remember ?? false
-  const expiresAt = remember ? options?.expiresAt ?? Date.now() + REMEMBER_SESSION_MS : null
-  sessionPersistent = remember
-  sessionExpiresAt = expiresAt
-
-  saveApiProfileCache(profile)
-  recordRegisteredEmail(profile.email)
-  apiProfile.value = { ...profile, college: readApiCollege(profile.email) }
-  sessionStatus.value = 'ready'
-  try {
-    if (remember && expiresAt) {
-      clearTabSessions()
-      localStorage.removeItem(persistentTokenKey)
-      localStorage.setItem(persistentLocalSessionKey, JSON.stringify({ profile, expiresAt }))
-    } else {
-      clearPersistentSessions()
-      sessionStorage.removeItem(tokenKey)
-      sessionStorage.setItem(localSessionKey, JSON.stringify(profile))
-    }
-  } catch {
-    // Ignore storage errors.
-  }
 }
 
 function clearAdminApplications() {
@@ -2119,7 +1916,7 @@ export function restoreApiSession(): Promise<void> | undefined {
   const savedPersistent = sessionPersistent
   const savedExpiresAt = sessionExpiresAt
   sessionStatus.value = 'loading'
-  restoration = api.profile(savedToken).then(
+  restoration = api.sessionProfile(savedToken).then(
     (profile) => {
       if (token === savedToken) {
         setApiSession(savedToken, profile, {
@@ -2130,7 +1927,7 @@ export function restoreApiSession(): Promise<void> | undefined {
     },
     (error: unknown) => {
       if (token !== savedToken) return
-      if (error instanceof ApiError && (error.status === 401 || error.status === 404)) setApiSession('', null)
+      if (isInvalidSession(error)) setApiSession('', null)
       else sessionStatus.value = 'error'
     },
   ).finally(() => { restoration = undefined })

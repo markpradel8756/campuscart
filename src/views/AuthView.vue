@@ -12,21 +12,14 @@ import {
 } from '../data/constants'
 import { api, ApiError, isDuplicateEmailError } from '../services/api'
 import {
-  clearApiPasswordReset,
-  clearRemovedUser,
-  hasApiPasswordReset,
-  isUserRemoved,
   recordRegisteredEmail,
   saveApiCollege,
-  saveApiPasswordReset,
   saveApiProfileCache,
   saveApiStudentNumber,
   setApiSession,
-  setLocalApiSession,
-  verifyApiPasswordReset,
 } from '../composables/apiState'
 
-/** Sign-in, registration, and password reset (/login, /register, /forgot-password). */
+/** Sign-in, registration, and account recovery (/login, /register, /forgot-password). */
 const props = defineProps<{ mode: 'login' | 'register' | 'forgot' }>()
 const store = useMarketplace()
 const { pendingIntent } = store
@@ -68,23 +61,12 @@ const regVerify = reactive({
   challengeToken: '',
   expiresInMinutes: 10,
 })
-const forgotState = reactive({
-  step: 'email' as 'email' | 'verify' | 'reset',
-  email: '',
-  code: '',
-  challengeToken: '',
-  expiresInMinutes: 10,
-  newPassword: '',
-  confirmPassword: '',
-})
 const errors = ref<Record<string, string>>({})
 const formError = ref('')
 const submitting = ref(false)
 const slow = ref(false)
 const showLoginPassword = ref(false)
 const showRegisterPassword = ref(false)
-const showResetPassword = ref(false)
-const showConfirmPassword = ref(false)
 let activeRequest: AbortController | undefined
 onBeforeUnmount(() => activeRequest?.abort())
 
@@ -92,7 +74,6 @@ function prefillFromQuery() {
   const queryEmail = typeof route.query.email === 'string' ? route.query.email.trim() : ''
   if (!queryEmail) return
   if (props.mode === 'login') login.email = queryEmail
-  if (props.mode === 'forgot') forgotState.email = queryEmail
 }
 
 onMounted(() => {
@@ -106,18 +87,6 @@ function resetRegisterVerify() {
   regVerify.code = ''
   regVerify.challengeToken = ''
   regVerify.expiresInMinutes = 10
-}
-
-function resetForgotFlow(keepEmail = '') {
-  forgotState.step = 'email'
-  forgotState.email = keepEmail
-  forgotState.code = ''
-  forgotState.challengeToken = ''
-  forgotState.expiresInMinutes = 10
-  forgotState.newPassword = ''
-  forgotState.confirmPassword = ''
-  showResetPassword.value = false
-  showConfirmPassword.value = false
 }
 
 async function submitToApi(action: (options: { signal: AbortSignal; onSlow: () => void }) => Promise<void>) {
@@ -148,7 +117,6 @@ watch(
     showLoginPassword.value = false
     showRegisterPassword.value = false
     if (mode === 'register') resetRegisterVerify()
-    if (mode === 'forgot') resetForgotFlow()
     prefillFromQuery()
     focusFirst()
   },
@@ -176,40 +144,10 @@ async function submitLogin() {
   if (Object.keys(e).length) return
 
   const email = login.email.trim().toLowerCase()
-  if (isUserRemoved(undefined, email)) {
-    formError.value = 'This account has been removed by an administrator.'
-    return
-  }
-  if (hasApiPasswordReset(email)) {
-    const localProfile = await verifyApiPasswordReset(email, login.password)
-    if (localProfile) {
-      await submitToApi(async (options) => {
-        try {
-          const token = await api.login(email, login.password, options)
-          const profile = await api.profile(token, options)
-          if (options.signal.aborted) return
-          clearApiPasswordReset(email)
-          setApiSession(token, profile, { remember: login.remember })
-          login.password = ''
-          showLoginPassword.value = false
-          store.finishApiLogin(profile.name, redirect.value)
-        } catch {
-          if (options.signal.aborted) return
-          setLocalApiSession(localProfile, { remember: login.remember })
-          login.password = ''
-          showLoginPassword.value = false
-          store.finishApiLogin(localProfile.name, redirect.value)
-        }
-      })
-      return
-    }
-  }
-
   await submitToApi(async (options) => {
     const token = await api.login(email, login.password, options)
-    const profile = await api.profile(token, options)
+    const profile = await api.sessionProfile(token, options)
     if (options.signal.aborted) return
-    clearApiPasswordReset(email)
     setApiSession(token, profile, { remember: login.remember })
     login.password = ''
     showLoginPassword.value = false
@@ -363,7 +301,6 @@ async function submitRegisterVerify() {
     }
     await api.verifyEmailCode(email, entered, regVerify.challengeToken, 'signup', options)
     if (options.signal.aborted) return
-    clearRemovedUser(email)
 
     try {
       await api.register({
@@ -389,7 +326,6 @@ async function submitRegisterVerify() {
       throw error
     }
     if (options.signal.aborted) return
-    clearApiPasswordReset(email)
     recordRegisteredEmail(email)
     saveApiProfileCache({
       id: `user-${email}`,
@@ -410,95 +346,6 @@ function forgot() {
   switchTo('forgot-password', login.email.trim() ? { email: login.email.trim() } : undefined)
 }
 
-async function submitForgotEmail() {
-  if (submitting.value) return
-  const email = forgotState.email.trim().toLowerCase()
-  const e: Record<string, string> = {}
-  if (!EMAIL_PATTERN.test(email)) e.email = 'Enter a valid email address.'
-  errors.value = e
-  formError.value = ''
-  if (Object.keys(e).length) return
-
-  await submitToApi(async (options) => {
-    const result = await api.sendPasswordResetCode(email, options)
-    if (options.signal.aborted) return
-    forgotState.email = email
-    forgotState.challengeToken = result.challengeToken
-    forgotState.expiresInMinutes = result.expiresInMinutes
-    forgotState.code = ''
-    forgotState.step = 'verify'
-    store.showToast('Verification code sent. Check your Gmail inbox.')
-    focusFirst()
-  })
-}
-
-async function resendForgotCode() {
-  if (submitting.value) return
-  errors.value = {}
-  formError.value = ''
-  await submitToApi(async (options) => {
-    const result = await api.sendPasswordResetCode(forgotState.email, options)
-    if (options.signal.aborted) return
-    forgotState.challengeToken = result.challengeToken
-    forgotState.expiresInMinutes = result.expiresInMinutes
-    forgotState.code = ''
-    store.showToast('A new verification code was sent to your email.')
-    focusFirst()
-  })
-}
-
-function changeForgotEmail() {
-  if (submitting.value) return
-  const current = forgotState.email
-  resetForgotFlow(current)
-  errors.value = {}
-  formError.value = ''
-  focusFirst()
-}
-
-async function submitForgotVerify() {
-  if (submitting.value) return
-  const entered = forgotState.code.trim()
-  const e: Record<string, string> = {}
-  if (!entered) e.code = 'Enter the 6-digit verification code from your email.'
-  else if (!/^\d{6}$/.test(entered)) e.code = 'Verification code must be 6 digits.'
-  errors.value = e
-  formError.value = ''
-  if (Object.keys(e).length) return
-
-  await submitToApi(async (options) => {
-    await api.verifyPasswordResetCode(forgotState.email, entered, forgotState.challengeToken, options)
-    if (options.signal.aborted) return
-    forgotState.newPassword = ''
-    forgotState.confirmPassword = ''
-    showResetPassword.value = false
-    showConfirmPassword.value = false
-    forgotState.step = 'reset'
-    focusFirst()
-  })
-}
-
-async function submitForgotReset() {
-  const e: Record<string, string> = {}
-  if (!forgotState.newPassword) e.newPassword = 'Enter a new password.'
-  else if (forgotState.newPassword.length < 6) e.newPassword = 'Password must be at least 6 characters.'
-  if (!forgotState.confirmPassword) e.confirmPassword = 'Confirm your new password.'
-  else if (forgotState.newPassword !== forgotState.confirmPassword) e.confirmPassword = 'Passwords do not match.'
-  errors.value = e
-  formError.value = ''
-  if (Object.keys(e).length) return
-
-  const saved = await saveApiPasswordReset(forgotState.email, forgotState.newPassword)
-  if (!saved) {
-    formError.value = 'Could not save the new password in this browser. Check storage settings and try again.'
-    return
-  }
-
-  const resetEmail = forgotState.email
-  resetForgotFlow()
-  store.showToast('Password updated. Sign in with your new password.')
-  switchTo('login', { email: resetEmail })
-}
 </script>
 
 <template>
@@ -710,125 +557,14 @@ async function submitForgotReset() {
     <section v-else-if="forgotOpen" class="auth-card panel" aria-labelledby="auth-title">
       <div>
         <span class="eyebrow">Account recovery</span>
-        <h1 id="auth-title">
-          {{ forgotState.step === 'email' ? 'Reset your password.' : forgotState.step === 'verify' ? 'Verify your email.' : 'Set a new password.' }}
-        </h1>
+        <h1 id="auth-title">Forgot your password?</h1>
         <p class="modal-desc">
-          <template v-if="forgotState.step === 'email'">Enter your account email to receive a 6-digit verification code.</template>
-          <template v-else-if="forgotState.step === 'verify'">Enter the 6-digit verification code sent to <strong>{{ forgotState.email }}</strong>.</template>
-          <template v-else>Choose a new password for <strong>{{ forgotState.email }}</strong>.</template>
+          Online password resets are unavailable. Contact your CampusCart administrator for help
+          recovering your account.
         </p>
       </div>
-
-      <ol class="auth-steps" aria-label="Password reset steps">
-        <li :class="{ active: forgotState.step === 'email', done: forgotState.step !== 'email' }">
-          <span>1</span>Email
-        </li>
-        <li :class="{ active: forgotState.step === 'verify', done: forgotState.step === 'reset' }">
-          <span>2</span>Verify
-        </li>
-        <li :class="{ active: forgotState.step === 'reset' }">
-          <span>3</span>Password
-        </li>
-      </ol>
-
-      <form v-if="forgotState.step === 'email'" class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitForgotEmail">
-        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
-        <label class="field">
-          <span>Email</span>
-          <input v-model="forgotState.email" class="input" type="email" placeholder="you@gmail.com" required autocomplete="email" :aria-invalid="!!errors.email" :disabled="submitting" />
-          <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
-        </label>
-        <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Sending code…' : 'Send verification code' }}</button>
-      </form>
-
-      <form v-else-if="forgotState.step === 'verify'" class="form-stack" novalidate :aria-busy="submitting" @submit.prevent="submitForgotVerify">
-        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
-        <p class="notice notice-green" role="status">
-          <AppIcon name="mail" :size="15" />
-          We emailed a 6-digit code to {{ forgotState.email }}. Check your inbox (and Spam folder). Expires in {{ forgotState.expiresInMinutes }} minutes.
-        </p>
-        <label class="field">
-          <span>6-digit verification code</span>
-          <input
-            v-model="forgotState.code"
-            class="input"
-            type="text"
-            inputmode="numeric"
-            maxlength="6"
-            placeholder="000000"
-            autocomplete="one-time-code"
-            required
-            :aria-invalid="!!errors.code"
-            :disabled="submitting"
-          />
-          <span v-if="errors.code" class="field-error">{{ errors.code }}</span>
-        </label>
-        <div class="forgot-actions">
-          <button type="button" class="link-btn" :disabled="submitting" @click="changeForgotEmail">Change email</button>
-          <button type="button" class="link-btn" :disabled="submitting" @click="resendForgotCode">Resend code</button>
-        </div>
-        <button type="submit" class="btn btn-primary btn-block" :disabled="submitting">{{ submitting ? 'Verifying…' : 'Verify code' }}</button>
-      </form>
-
-      <form v-else class="form-stack" novalidate @submit.prevent="submitForgotReset">
-        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
-        <div class="field">
-          <label class="field-label" for="reset-new-password">New password</label>
-          <div class="password-input">
-            <input
-              id="reset-new-password"
-              v-model="forgotState.newPassword"
-              class="input"
-              :type="showResetPassword ? 'text' : 'password'"
-              minlength="6"
-              required
-              autocomplete="new-password"
-              :aria-invalid="!!errors.newPassword"
-            />
-            <button
-              type="button"
-              class="password-toggle"
-              :aria-label="showResetPassword ? 'Hide password' : 'Show password'"
-              :aria-pressed="showResetPassword"
-              @click="showResetPassword = !showResetPassword"
-            >
-              <AppIcon :name="showResetPassword ? 'eye-off' : 'eye'" :size="17" />
-            </button>
-          </div>
-          <span v-if="errors.newPassword" class="field-error">{{ errors.newPassword }}</span>
-          <span class="field-hint">At least 6 characters.</span>
-        </div>
-        <div class="field">
-          <label class="field-label" for="reset-confirm-password">Confirm new password</label>
-          <div class="password-input">
-            <input
-              id="reset-confirm-password"
-              v-model="forgotState.confirmPassword"
-              class="input"
-              :type="showConfirmPassword ? 'text' : 'password'"
-              minlength="6"
-              required
-              autocomplete="new-password"
-              :aria-invalid="!!errors.confirmPassword"
-            />
-            <button
-              type="button"
-              class="password-toggle"
-              :aria-label="showConfirmPassword ? 'Hide password' : 'Show password'"
-              :aria-pressed="showConfirmPassword"
-              @click="showConfirmPassword = !showConfirmPassword"
-            >
-              <AppIcon :name="showConfirmPassword ? 'eye-off' : 'eye'" :size="17" />
-            </button>
-          </div>
-          <span v-if="errors.confirmPassword" class="field-error">{{ errors.confirmPassword }}</span>
-        </div>
-        <button type="submit" class="btn btn-primary btn-block">Save new password</button>
-      </form>
-
       <p class="modal-switch">
-        Remembered your password? <button type="button" class="link-btn" @click="switchTo('login', forgotState.email ? { email: forgotState.email } : undefined)">Sign in</button>
+        <button type="button" class="link-btn" @click="switchTo('login', typeof route.query.email === 'string' ? { email: route.query.email } : undefined)">Back to sign in</button>
       </p>
     </section>
 

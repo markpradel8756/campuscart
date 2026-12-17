@@ -8,6 +8,7 @@ import { initialsOf } from '../data/constants'
 const store = useMarketplace()
 const { accounts, adminDataStatus, adminDataError, currentAccount } = store
 const query = ref('')
+const deletingId = ref<string | null>(null)
 
 onMounted(() => {
   void store.loadAdminData(true)
@@ -40,12 +41,18 @@ const roleBadgeClass = (u: Account) => {
 const shortDept = (d: string) => d.replace('College of ', '')
 
 async function removeUser(u: Account) {
+  if (deletingId.value) return
   if (u.email.toLowerCase() === currentAccount.value?.email.toLowerCase()) {
     store.showToast('Use Profile & settings to delete your own account.')
     return
   }
   if (!window.confirm(`Permanently delete ${u.name} (${u.email})?`)) return
-  await store.adminDeleteUser(u)
+  deletingId.value = u.id
+  try {
+    await store.adminDeleteUser(u)
+  } finally {
+    deletingId.value = null
+  }
 }
 
 async function toggleSuspendUser(u: Account) {
@@ -128,8 +135,8 @@ async function toggleSuspendUser(u: Account) {
                     </button>
                   </template>
                   <span class="muted" aria-hidden="true">·</span>
-                  <button type="button" class="link-btn" style="color: var(--red)" @click="removeUser(u)">
-                    Remove
+                  <button type="button" class="link-btn" style="color: var(--red)" :disabled="!!deletingId" @click="removeUser(u)">
+                    {{ deletingId === u.id ? 'Removing…' : 'Remove' }}
                   </button>
                 </template>
               </div>
